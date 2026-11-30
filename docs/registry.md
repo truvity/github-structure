@@ -59,7 +59,8 @@ orgs:
     checks_waived:                # waivers grouped by REASON: the text
       <reason>: [<name>, …]       # once, the repositories as a list
     repos:
-      <name>:
+      <name>:                     # letters, digits, . _ -; may start with
+                                  # ONE dot (`.github`), never `.` or `..`
         profile: <profile-name>
         review: none|required     # this repo's gate, overriding its
                                   # preset's. No reason: required — which

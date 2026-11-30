@@ -105,8 +105,14 @@ const (
 )
 
 var (
-	// slugPattern covers org logins, team slugs, repo names and App names.
+	// slugPattern covers org logins, team slugs and App names.
 	slugPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+
+	// repoNamePattern is slugPattern plus ONE leading dot, for the org's
+	// community-health repositories: `.github` (default SECURITY.md and
+	// friends) and `.github-private`. GitHub allows such names; `.` and
+	// `..` stay refused, because a dot must be followed by a letter or digit.
+	repoNamePattern = regexp.MustCompile(`^\.?[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 	validPermissions = map[string]bool{
 		PermPull: true, PermTriage: true, PermPush: true,
@@ -1655,7 +1661,7 @@ func (c *Config) validateRepos(login string, org *Org) error {
 	for _, name := range org.SortedRepos() {
 		repo := org.Repos[name]
 
-		if !slugPattern.MatchString(name) {
+		if !repoNamePattern.MatchString(name) {
 			return fmt.Errorf("org %q repo %q: invalid name", login, name)
 		}
 
