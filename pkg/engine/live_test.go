@@ -176,3 +176,51 @@ func TestReadEnvironmentsRefusesAnUnreadableAnswer(t *testing.T) {
 		})
 	}
 }
+
+// A size of 0 does not mean "no commits": GitHub counts size in kilobytes
+// and recomputes it lazily, so a repository whose one commit is a small
+// SECURITY.md reads 0 (truvity/.github, 2026-11-30). Size 0 is confirmed
+// by the branch list; a repository with a size is never asked.
+func TestReadReposConfirmsEmptyByBranches(t *testing.T) {
+	t.Parallel()
+
+	get := &fakeGetter{answers: map[string]string{
+		"/repos/acme/big":                       `{"size":120}`,
+		"/repos/acme/small":                     `{"size":0}`,
+		"/repos/acme/small/branches?per_page=1": `[{"name":"master"}]`,
+		"/repos/acme/fresh":                     `{"size":0}`,
+		"/repos/acme/fresh/branches?per_page=1": `[]`,
+	}}
+
+	orgCfg := &registry.Org{Repos: map[string]*registry.Repo{
+		"big": {}, "small": {}, "fresh": {}, "missing": {},
+	}}
+
+	s := &liveState{repos: map[string]bool{}, emptyRepos: map[string]bool{}}
+
+	require.NoError(t, s.readRepos(t.Context(), get, "acme", orgCfg))
+
+	assert.False(t, s.repoEmpty("big"))
+	assert.False(t, s.repoEmpty("small"), "size 0 with a branch has commits")
+	assert.True(t, s.repoEmpty("fresh"), "size 0 and no branch is empty")
+	assert.True(t, s.repoEmpty("missing"), "a repository that does not exist is not written to")
+	assert.False(t, s.repos["missing"])
+
+	assert.NotContains(t, get.asked, "/repos/acme/big/branches?per_page=1", "a repository with a size costs no second call")
+}
+
+// A branch list GitHub refuses stops the read: guessing "empty" would skip
+// settings, guessing "not empty" would write to a repository that 409s.
+func TestReadReposRefusesAnUnreadableBranchList(t *testing.T) {
+	t.Parallel()
+
+	get := &fakeGetter{
+		answers: map[string]string{"/repos/acme/small": `{"size":0}`},
+		errs:    map[string]error{"/repos/acme/small/branches?per_page=1": errors.New("GET: 500")},
+	}
+
+	s := &liveState{repos: map[string]bool{}, emptyRepos: map[string]bool{}}
+
+	err := s.readRepos(t.Context(), get, "acme", &registry.Org{Repos: map[string]*registry.Repo{"small": {}}})
+	require.ErrorContains(t, err, "check repo small for commits")
+}
