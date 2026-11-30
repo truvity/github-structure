@@ -18,6 +18,7 @@ const inventory = `    security_configurations:
         enforcement: enforced
         dependabot_alerts: enabled
         dependabot_security_updates: enabled
+        private_vulnerability_reporting: enabled
         applies_to: some
 `
 
@@ -53,4 +54,15 @@ func TestSecurityConfigurationUnknownName(t *testing.T) {
 
 	_, err = load(t, withSecurity("    default_security_configuration: Nope\n", ""))
 	require.ErrorContains(t, err, "default_security_configuration")
+}
+
+// private_vulnerability_reporting loads (the strict loader refused it as an
+// unknown field before), and an inventory that leaves it out says nothing.
+func TestSecurityConfigurationPrivateVulnerabilityReporting(t *testing.T) {
+	c, err := load(t, withSecurity("", ""))
+	require.NoError(t, err)
+
+	configs := c.Orgs["acme"].SecurityConfigurations
+	assert.Equal(t, "enabled", configs["Strict"].PrivateVulnerabilityReporting)
+	assert.Empty(t, configs["Baseline"].PrivateVulnerabilityReporting)
 }
