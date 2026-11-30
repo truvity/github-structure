@@ -18,6 +18,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/auto"
 	"github.com/pulumi/pulumi/sdk/v3/go/auto/events"
 	"github.com/pulumi/pulumi/sdk/v3/go/auto/optpreview"
+	"github.com/pulumi/pulumi/sdk/v3/go/common/apitype"
 
 	registry "github.com/truvity/github-structure/pkg/registry"
 )
@@ -117,6 +118,9 @@ type (
 		typ    string
 		ops    map[string]bool
 		reason string
+		// repo is the `repository` input the resource had in state, when
+		// it had one: what a guarded delete is judged against.
+		repo string
 	}
 )
 
@@ -234,7 +238,7 @@ func Run(ctx context.Context, o Opts) error {
 	}
 
 	planned := <-found
-	replaces := planned.replaces
+	replaces := withoutLiveRulesetDeletes(planned.replaces, reg.Orgs[org])
 	renames := renameShaped(reg.Orgs[org], planned, o.AllowRecreate)
 
 	if len(problems) == 0 && len(replaces) == 0 && len(renames) == 0 {
@@ -331,6 +335,7 @@ func collectPlan(eventCh <-chan events.EngineEvent, out chan<- plan) {
 				typ:    meta.Type,
 				ops:    map[string]bool{},
 				reason: reason,
+				repo:   stateRepository(meta),
 			}
 			byURN[meta.URN] = p
 		}
@@ -377,4 +382,51 @@ func shortURN(urn string) string {
 	}
 
 	return urn
+}
+
+// stateRepository is the `repository` input of the resource as it is in
+// state, or "" when the step carries no old state or no such input.
+func stateRepository(meta apitype.StepEventMetadata) string {
+	if meta.Old == nil {
+		return ""
+	}
+
+	repo, _ := meta.Old.Inputs["repository"].(string)
+
+	return repo
+}
+
+// withoutLiveRulesetDeletes drops from the guarded list the plain delete
+// of a repository ruleset whose repository the registry still declares
+// and does not archive. The guard exists for the archival wedge (the
+// delete answers 403 against an archived repository); on a live
+// repository the delete is an ordinary change the preview shows, such as
+// a row moving from one org ruleset to another (truvity/artifacts to
+// `release-tags-bot`, 2026-11-30, which the guard refused). A ruleset of
+// an archived row, of a row that is gone, of a resource with no
+// repository input, and every replacement stay refused, and so does a
+// branch protection delete: dropping protection is a security decision,
+// not a routine one.
+func withoutLiveRulesetDeletes(replaces []plannedReplace, org *registry.Org) []plannedReplace {
+	out := replaces[:0:0]
+
+	for _, p := range replaces {
+		if liveRulesetDelete(p, org) {
+			continue
+		}
+
+		out = append(out, p)
+	}
+
+	return out
+}
+
+func liveRulesetDelete(p plannedReplace, org *registry.Org) bool {
+	if p.typ != rulesetType || len(p.ops) != 1 || !p.ops["delete"] || p.repo == "" || org == nil {
+		return false
+	}
+
+	row, ok := org.Repos[p.repo]
+
+	return ok && row != nil && !row.Archived
 }
