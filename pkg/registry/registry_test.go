@@ -1245,3 +1245,31 @@ func TestBranchRulesetRejectsFetchAndMergeWithoutRestrictUpdates(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "update_allows_fetch_and_merge is a setting of the update rule")
 }
+
+// ── repository names ───────────────────────────────────────────────────
+
+// The org's community-health repository is `.github`: GitHub serves its
+// SECURITY.md and other default files to every repository that has none.
+// A repository name may therefore start with one dot; a bare dot, two dots
+// or a dot followed by anything but a letter or digit stays refused.
+func TestRepoNameMayStartWithOneDot(t *testing.T) {
+	for _, name := range []string{".github", ".github-private"} {
+		t.Run(name, func(t *testing.T) {
+			body := strings.Replace(minimal, "      widget:\n", "      "+name+":\n", 1)
+
+			c, err := load(t, body)
+			require.NoError(t, err)
+			assert.Contains(t, c.Orgs["acme"].SortedRepos(), name)
+		})
+	}
+
+	for _, name := range []string{".", "..", "..github", ".-github", "-github"} {
+		t.Run("refused "+name, func(t *testing.T) {
+			body := strings.Replace(minimal, "      widget:\n", "      '"+name+"':\n", 1)
+
+			_, err := load(t, body)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "invalid name")
+		})
+	}
+}
