@@ -281,13 +281,22 @@ type (
 		DefaultSecurityConfiguration string `yaml:"default_security_configuration,omitempty"`
 	}
 
-	// SecurityConfiguration is one org-level code security configuration,
-	// recorded for humans. Nothing reads these fields.
+	// SecurityConfiguration is one org-level code security configuration.
+	// The engine writes none of it (the Pulumi provider has no resource):
+	// a vendor's org-settings renderer passes these fields to the sluis
+	// org-settings controller, which creates and attaches the
+	// configuration, and the values are the controller's
+	// (`enabled`, `disabled`, `not_set`; `enforced`, `unenforced`).
 	SecurityConfiguration struct {
 		Enforcement               string `yaml:"enforcement"`
 		DependabotAlerts          string `yaml:"dependabot_alerts"`
 		DependabotSecurityUpdates string `yaml:"dependabot_security_updates"`
-		AppliesTo                 string `yaml:"applies_to"`
+		// PrivateVulnerabilityReporting lets anyone report a vulnerability
+		// to the repository's maintainers privately (the "Report a
+		// vulnerability" button of a repository's Security tab), which an
+		// org's SECURITY.md can then point to. Empty: not said.
+		PrivateVulnerabilityReporting string `yaml:"private_vulnerability_reporting,omitempty"`
+		AppliesTo                     string `yaml:"applies_to"`
 	}
 
 	// OrgSettings are the org-level toggles the engine owns.

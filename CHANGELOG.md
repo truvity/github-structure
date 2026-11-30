@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## v0.36.0
+
+### Added
+
+- **A security configuration takes `private_vulnerability_reporting:`** (`enabled`, `disabled` or `not_set`, the sluis org-settings controller's values), so a vendor's org-settings renderer can pass it to the controller and a `.github` repository's `SECURITY.md` can point to GitHub's private report button. The engine writes no security configuration itself; the field only loads, where the strict loader refused it before. **Adoption:** nothing to change; a configuration without the key says nothing about it.
+
 ## v0.35.1
 
 ### Fixed
