@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## v0.37.0
+
+### Added
+
+- **A tag ruleset takes `bypass_apps_only: true`:** only the Apps of `bypass_apps` bypass it, with no team and no org admin. It is the shape of a repository whose release tags only its release bot pushes (the release pull request merges, Auto Release tags it). Without the key a tag ruleset still needs a bypass team, because an App key can rotate away; the key says the choice is deliberate, as `no_bypass: true` does. The loader refuses it without an App, beside `bypass_teams` or `bypass_org_admins`, and beside `no_bypass`. **Adoption:** nothing to change. A repository moves to a bot-only ruleset under a new name (for example `release-tags-bot`); the engine creates the new ruleset before it deletes the old one.
+
 ## v0.36.0
 
 ### Added

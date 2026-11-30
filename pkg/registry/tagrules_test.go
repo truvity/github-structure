@@ -151,6 +151,22 @@ func TestTagRulesetRulesAndNoBypassRefusals(t *testing.T) {
 			"            rules: [creation]\n",
 			"at least one bypass team is required",
 		},
+		"bypass_apps_only without an app": {
+			"            bypass_apps_only: true\n",
+			"bypass_apps_only names no App",
+		},
+		"bypass_apps_only beside a team": {
+			"            bypass_apps_only: true\n            bypass_apps: [automation]\n            bypass_teams: [management]\n",
+			"bypass_apps_only contradicts",
+		},
+		"bypass_apps_only beside org admins": {
+			"            bypass_apps_only: true\n            bypass_apps: [automation]\n            bypass_org_admins: true\n",
+			"bypass_apps_only contradicts",
+		},
+		"no_bypass beside bypass_apps_only": {
+			"            no_bypass: true\n            bypass_apps_only: true\n",
+			"no_bypass contradicts",
+		},
 		"rules without a bypass": {
 			"            rules: [update, deletion]\n            bypass_apps: [automation]\n",
 			"at least one bypass team is required",
@@ -228,4 +244,19 @@ func TestTagRulesetCopyDetectionSeesRulesAndNoBypass(t *testing.T) {
 // The exported set is the three acts and nothing else.
 func TestTagRuleRulesAreTheThreeActs(t *testing.T) {
 	assert.Equal(t, []string{"creation", "update", "deletion"}, registry.TagRuleRules)
+}
+
+// A ruleset only its release App bypasses loads when it says so (owner,
+// 2026-11-29: release tags by the release bot only).
+func TestTagRulesetBypassAppsOnly(t *testing.T) {
+	c, err := load(t, tagRuleRow("            bypass_apps_only: true\n            bypass_apps: [automation]\n"))
+	require.NoError(t, err)
+
+	for _, repo := range c.Orgs["acme"].Repos {
+		for _, rs := range repo.TagRulesets {
+			assert.True(t, rs.BypassAppsOnly)
+			assert.Equal(t, []string{"automation"}, rs.BypassApps)
+			assert.Empty(t, rs.BypassTeams)
+		}
+	}
 }
