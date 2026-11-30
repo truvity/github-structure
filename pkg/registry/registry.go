@@ -785,6 +785,16 @@ type (
 		// bypass_* field. The same word and meaning as on a branch
 		// ruleset (BranchRuleset.NoBypass).
 		NoBypass bool `yaml:"no_bypass,omitempty"`
+		// BypassAppsOnly declares, deliberately, that only the Apps of
+		// BypassApps bypass this ruleset: no team and no org admin. It is
+		// the shape of a repository whose releases only its release bot
+		// tags (owner, 2026-11-29: release tags by the release bot only,
+		// once the repository has a bot release path). Without it a row
+		// naming no bypass team is refused, because an App key can rotate
+		// away and a ruleset only an App bypasses has no human way to cut
+		// a tag. Needs BypassApps; mutually exclusive with BypassTeams,
+		// BypassOrgAdmins and NoBypass.
+		BypassAppsOnly bool `yaml:"bypass_apps_only,omitempty"`
 		// Ref is the name a row wrote INSTEAD of a body — `tag_rulesets:
 		// [release-tags]` — pointing at the org's named ruleset of that
 		// name. Set by UnmarshalYAML when the list item is a bare
@@ -914,6 +924,7 @@ func (r *TagRuleset) sameBody(o *TagRuleset) bool {
 	return r.Pattern == o.Pattern &&
 		r.BypassOrgAdmins == o.BypassOrgAdmins &&
 		r.NoBypass == o.NoBypass &&
+		r.BypassAppsOnly == o.BypassAppsOnly &&
 		sameStrings(r.EffectiveRules(), o.EffectiveRules()) &&
 		sameStrings(r.BypassTeams, o.BypassTeams) &&
 		sameStrings(r.BypassApps, o.BypassApps)
@@ -961,7 +972,7 @@ func sameStrings(a, b []string) bool {
 // that loaded silently would be the one field this file never rejects.
 var tagRulesetKeys = map[string]bool{
 	"name": true, "pattern": true, "exclude": true, "rules": true, "bypass_teams": true,
-	"bypass_apps": true, "bypass_org_admins": true, "no_bypass": true,
+	"bypass_apps": true, "bypass_org_admins": true, "no_bypass": true, "bypass_apps_only": true,
 }
 
 // UnmarshalYAML lets a row's `tag_rulesets:` item be either a body or
@@ -2023,13 +2034,20 @@ func validateTagRuleset(login, where string, org *Org, rs *TagRuleset, name stri
 	}
 
 	switch {
-	case rs.NoBypass && (len(rs.BypassTeams) > 0 || len(rs.BypassApps) > 0 || rs.BypassOrgAdmins):
-		return fmt.Errorf("org %q %s: tag ruleset %q: no_bypass contradicts the bypass_teams, bypass_apps"+
+	case rs.NoBypass && (len(rs.BypassTeams) > 0 || len(rs.BypassApps) > 0 || rs.BypassOrgAdmins || rs.BypassAppsOnly):
+		return fmt.Errorf("org %q %s: tag ruleset %q: no_bypass contradicts the bypass_teams, bypass_apps,"+
+			" bypass_org_admins or bypass_apps_only it also names — keep one", login, where, name)
+	case rs.BypassAppsOnly && len(rs.BypassApps) == 0:
+		return fmt.Errorf("org %q %s: tag ruleset %q: bypass_apps_only names no App in bypass_apps,"+
+			" so nobody could act on a matching tag", login, where, name)
+	case rs.BypassAppsOnly && (len(rs.BypassTeams) > 0 || rs.BypassOrgAdmins):
+		return fmt.Errorf("org %q %s: tag ruleset %q: bypass_apps_only contradicts the bypass_teams"+
 			" or bypass_org_admins it also names — keep one", login, where, name)
-	case !rs.NoBypass && len(rs.BypassTeams) == 0:
+	case !rs.NoBypass && !rs.BypassAppsOnly && len(rs.BypassTeams) == 0:
 		return fmt.Errorf("org %q %s: tag ruleset %q: at least one bypass team is required —"+
 			" with none, nobody can ever act on a matching tag. A ruleset nobody may bypass,"+
-			" deliberately, says `no_bypass: true`", login, where, name)
+			" deliberately, says `no_bypass: true`; one only its release Apps bypass says"+
+			" `bypass_apps_only: true`", login, where, name)
 	}
 
 	for _, team := range rs.BypassTeams {
