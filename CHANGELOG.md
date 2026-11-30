@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## v0.35.1
+
+### Fixed
+
+- **A repository whose only commits are small files is no longer read as empty.** The engine skips the settings GitHub refuses on a repository with no commits (Actions workflow permissions among them) and took "no commits" from `size == 0`. GitHub counts `size` in kilobytes and recomputes it lazily, so a repository whose first commit is one small file, such as a `.github` repository with a `SECURITY.md`, reads 0 for hours or for good, and its skipped settings were never planned. A size of 0 is now confirmed by the branch list (`GET /repos/{owner}/{repo}/branches?per_page=1`): no branch means empty. **Adoption:** nothing to change. The call needs `contents: read`, which the engine App already has; a repository with a size costs no extra call.
+
 ## v0.35.0
 
 ### Added

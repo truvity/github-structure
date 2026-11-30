@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -122,25 +123,8 @@ func readLiveState(
 
 	state.billingEmail = orgInfo.BillingEmail
 
-	for _, name := range orgCfg.SortedRepos() {
-		var repo struct {
-			Size int64 `json:"size"`
-		}
-
-		err := client.Get(ctx, "/repos/"+org+"/"+name, &repo)
-
-		switch {
-		case errors.Is(err, app.ErrNotFound):
-			state.repos[name] = false
-		case err != nil:
-			return nil, fmt.Errorf("check repo %s: %w", name, err)
-		default:
-			state.repos[name] = true
-			// GitHub answers 409 to several settings writes on a repo
-			// with no commits; the engine skips those until history
-			// arrives (migration targets are created empty).
-			state.emptyRepos[name] = repo.Size == 0
-		}
+	if err := state.readRepos(ctx, client, org, orgCfg); err != nil {
+		return nil, err
 	}
 
 	if err := state.readEnvironments(ctx, client, org, orgCfg); err != nil {
@@ -160,6 +144,50 @@ func readLiveState(
 
 // getter is the one call readEnvironments makes of the API client, so a test
 // can answer it.
+// readRepos records which declared repositories exist, and which of them
+// have no commits yet.
+//
+// GitHub answers 409 to several settings writes on a repository with no
+// commits, so the engine skips those until history arrives (a created
+// repository starts empty). `size` alone cannot say "no commits": it is
+// in kilobytes and recomputed lazily, so a repository whose only commit
+// is one small file (a SECURITY.md) reads 0 for hours or for good, and
+// the skipped settings never come. A size of 0 is therefore only a hint,
+// confirmed by the branch list: an empty repository has no branch.
+func (s *liveState) readRepos(ctx context.Context, client getter, org string, orgCfg *registry.Org) error {
+	for _, name := range orgCfg.SortedRepos() {
+		var repo struct {
+			Size int64 `json:"size"`
+		}
+
+		err := client.Get(ctx, "/repos/"+org+"/"+name, &repo)
+
+		switch {
+		case errors.Is(err, app.ErrNotFound):
+			s.repos[name] = false
+
+			continue
+		case err != nil:
+			return fmt.Errorf("check repo %s: %w", name, err)
+		}
+
+		s.repos[name] = true
+
+		if repo.Size > 0 {
+			continue
+		}
+
+		var branches []json.RawMessage
+		if err := client.Get(ctx, "/repos/"+org+"/"+name+"/branches?per_page=1", &branches); err != nil {
+			return fmt.Errorf("check repo %s for commits: %w", name, err)
+		}
+
+		s.emptyRepos[name] = len(branches) == 0
+	}
+
+	return nil
+}
+
 type getter interface {
 	Get(ctx context.Context, path string, dst any) error
 }
