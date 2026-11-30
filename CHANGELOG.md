@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## v0.37.1
+
+### Fixed
+
+- **The preflight no longer refuses a ruleset delete on a live repository.** It refused every plain delete of a repository ruleset, as the guard against the archival wedge (the delete answers 403 once the repository is archived). That also stopped ordinary changes the preview shows, such as a row moving from one org ruleset to another (truvity/artifacts to `release-tags-bot`, 2026-11-30, which needed a hand `pulumi state delete`). A plain delete now passes when the ruleset's `repository` (from state) is a declared, unarchived row. A ruleset of an archived or removed row, one with no repository in state, every replacement, and every branch protection delete stay refused. **Adoption:** nothing to change.
+
 ## v0.37.0
 
 ### Added
