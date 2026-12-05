@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"slices"
 	"sort"
 )
 
@@ -46,6 +47,13 @@ type (
 		// dismisses an approval when commits are pushed: the repo row's
 		// value, else its preset's, else false.
 		ReviewDismissStale bool
+
+		// ReviewBypassTeams are the org team slugs that may merge past the
+		// `review: required` gate through a pull request: the repo row's
+		// list, else its preset's, else none. Omitted from JSON when empty
+		// so a resolved-state dump of an estate that names none is
+		// unchanged.
+		ReviewBypassTeams []string `json:",omitempty"`
 
 		Actions    ResolvedActions
 		Protection ResolvedProtection
@@ -128,6 +136,7 @@ func (c *Config) Resolve(repo *Repo) Resolved {
 		Teams:               c.effectiveTeams(repo),
 		Review:              reviewOf(repo, preset),
 		ReviewDismissStale:  reviewDismissStaleOf(repo, preset),
+		ReviewBypassTeams:   reviewBypassTeamsOf(repo, preset),
 	}
 
 	if merged.Actions != nil {
@@ -181,6 +190,28 @@ func reviewDismissStaleOf(repo *Repo, preset *RepoSettings) bool {
 	}
 
 	return false
+}
+
+// reviewBypassTeamsOf is the bypass team list a repo row resolves to: its
+// own (an explicit empty list included, which opts out of the preset's), or
+// its preset's, or none.
+func reviewBypassTeamsOf(repo *Repo, preset *RepoSettings) []string {
+	var teams []string
+
+	switch {
+	case repo.ReviewBypassTeams != nil:
+		teams = repo.ReviewBypassTeams
+	case preset != nil && preset.ReviewBypassTeams != nil:
+		teams = *preset.ReviewBypassTeams
+	}
+
+	// An explicit empty list and silence both resolve to none, so the
+	// resolved state does not tell the two apart.
+	if len(teams) == 0 {
+		return nil
+	}
+
+	return slices.Clone(teams)
 }
 
 // reviewOf is the review gate a repo row resolves to: its own value, or
@@ -516,6 +547,11 @@ func ReviewGate(r Resolved) *BranchRuleset {
 		BypassOrgAdmins:   true,
 
 		DismissStaleReviewsOnPush: r.ReviewDismissStale,
+
+		// Teams bypass through a pull request only (BranchRuleset.
+		// BypassTeams), so a standing function merges a reviewed
+		// repository's pull request without being an organization admin.
+		BypassTeams: slices.Clone(r.ReviewBypassTeams),
 	}
 
 	// Where classic protection is off, the ruleset is the only thing
