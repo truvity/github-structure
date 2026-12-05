@@ -77,7 +77,10 @@ func TestReviewRejectsPresetWithClassicApprovals(t *testing.T) {
 }
 
 func TestReviewRejectsOverrideWithClassicApprovals(t *testing.T) {
+	// has_projects: true keeps this preset from being, in effect, the
+	// library's own `public` (an exact copy of a built-in is refused).
 	body := strings.Replace(minimal, "  public:\n", "  public:\n    review: none\n", 1)
+	body = strings.Replace(body, "    has_projects: false\n", "    has_projects: true\n", 1)
 	body = strings.Replace(body, "        preset: public\n", `        preset: public
         reason: historical
         overrides:
