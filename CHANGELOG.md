@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## Unreleased
+
+### Added
+
+- **The library ships the presets `private` and `public`.** Three estates carried the same two presets line for line; a registry that omits `presets:` (or omits one of these names) now gets the built-in, with exactly the content the estates wrote (`private`: `review: none`, `master`, no merge commit, auto-merge, branch deleted on merge, no issues, wiki, projects or downloads, a write workflow token that may approve, protection with `check` required and no `enforce_admins`; `public`: the same minus the closed-code lines, `visibility: public`, rebase only, forking on). `registry.BuiltinPresetNames()` lists them. **A declaration of the same name keeps its own, whole** (nothing is merged from the built-in), **and an exact copy of the built-in is refused at load**, judged on what the preset means over GitHub's defaults, with "delete it" as the fix. **Adoption:** delete the `private:` and `public:` blocks from `presets:` (and `presets:` itself when nothing else is left); the resolved state is byte-identical. An estate that upgrades without deleting them fails to load, naming the preset: that is the signal, not a regression.
+
 ## v0.37.1
 
 ### Fixed

@@ -28,6 +28,11 @@ still applies all of them. (Until v0.10.0 the same property was bought
 by making a preset state all 33 fields — that rule is gone, the property
 is not.)
 
+The two presets every estate wrote the same way, `private` and `public`,
+ship with the library: an estate that does not declare them gets them, one
+that declares its own keeps its own whole, and a declaration that is only a
+copy is refused (`docs/registry.md`, "Built-in presets").
+
 A repository points at exactly one preset. Deviations go through
 `overrides:` with a `reason:` naming the keep-or-fix decision. The test
 for a good reason is that a stranger can tell whether the exception is

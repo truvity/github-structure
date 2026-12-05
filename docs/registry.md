@@ -170,6 +170,59 @@ silently drifts.
 preset: a chain is a thing you have to unwind in your head to know what
 a repository gets, and eleven presets taught that lesson once already.
 
+## Built-in presets: `private` and `public`
+
+The library ships the two presets every estate wrote the same way, so an
+estate need not write them at all. A registry that omits `presets:`, or
+omits one of the two names, gets the built-in:
+
+```yaml
+presets:
+  private:                         # a repository of closed code
+    review: none
+    default_branch: master
+    allow_merge_commit: false      # squash and rebase stay on
+    allow_auto_merge: true
+    delete_branch_on_merge: true
+    has_issues: false
+    has_wiki: false
+    has_projects: false
+    has_downloads: false
+    actions: {default_workflow_permissions: write, can_approve_pull_request_reviews: true}
+    protection: {enabled: true, required_checks: [check], enforce_admins: false}
+  public:                          # as private, minus what only closed code needs
+    review: none
+    visibility: public
+    default_branch: master
+    allow_merge_commit: false
+    allow_squash_merge: false      # rebase is the one merge button
+    allow_auto_merge: true
+    delete_branch_on_merge: true
+    has_projects: false
+    has_downloads: false
+    allow_forking: true
+    actions: {default_workflow_permissions: write, can_approve_pull_request_reviews: true}
+    protection: {enabled: true, required_checks: [check], enforce_admins: false}
+```
+
+(Those are the built-ins' content, shown as a registry would spell it. You
+do not write them, and the second block does not state `has_issues` or
+`has_wiki`: `public` leaves GitHub's answer, on.)
+
+- **A declaration keeps its own, whole.** A registry that declares a preset
+  under one of these names uses what it declared and nothing of the
+  built-in: no field is merged in, so what it leaves unsaid is GitHub's
+  default, as for any preset. A preset never extends another.
+- **An exact copy is refused**, as a copy of an org tag ruleset is: the load
+  error says the preset is a copy of the built-in and to delete it. "Copy" is
+  judged on the meaning, over GitHub's defaults, so a copy that also spells
+  a field GitHub already defaults to (`allow_forking: false`) is still one;
+  a preset that differs in any one value (`enforce_admins: true`, another
+  required check) is a deviation, and stays.
+- The resolved state of an estate that drops its copies is byte-identical;
+  `derive_preset: public` and a fragment ceiling's `presets: [private]`
+  find the built-ins as they find declared ones.
+
 ## Written once at the org, landed on the rows at load
 
 Four things an estate would otherwise write per row are written once at

@@ -155,6 +155,11 @@ type (
 		// behaves and how its branches are protected. Every repo row names
 		// exactly one; per-repo overrides layer on top. Presets carry no
 		// team grants: see Access.
+		//
+		// `private` and `public` are the library's own (builtin.go): a
+		// registry that does not declare one gets it, a registry that
+		// declares one keeps its own whole, and an exact copy of a
+		// built-in is refused.
 		Presets map[string]*RepoSettings `yaml:"presets"`
 		// Access is the shared GRANTS vocabulary, deliberately a separate
 		// axis from Presets. Bundling the two meant a repo inherited its
@@ -1068,6 +1073,10 @@ func parseConfig(fsys fs.FS) (*Config, error) {
 		}
 
 		return nil, err
+	}
+
+	if err := c.applyBuiltinPresets(); err != nil {
+		return nil, fmt.Errorf("github.yaml: %w", err)
 	}
 
 	return &c, nil
