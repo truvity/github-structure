@@ -584,7 +584,7 @@ func deployRepos(
 				return nil, fmt.Errorf("repo %s branch rulesets: %w", name, err)
 			}
 
-			if err := deployReviewGate(c, name, live.installedApps, resolved, provider); err != nil {
+			if err := deployReviewGate(c, name, live.installedApps, resolved, teams, provider); err != nil {
 				return nil, fmt.Errorf("repo %s review gate: %w", name, err)
 			}
 
@@ -1554,6 +1554,7 @@ func deployReviewGate(
 	name string,
 	installed registry.InstalledApps,
 	r registry.Resolved,
+	teams map[string]*github.Team,
 	provider *github.Provider,
 ) error {
 	gate := reviewGate(r)
@@ -1561,7 +1562,9 @@ func deployReviewGate(
 		return nil
 	}
 
-	return deployBranchRulesets(c, name, installed, []*registry.BranchRuleset{gate}, nil, provider)
+	// teams: the gate's bypass teams (review_bypass_teams) are resolved to
+	// their ids like any ruleset's.
+	return deployBranchRulesets(c, name, installed, []*registry.BranchRuleset{gate}, teams, provider)
 }
 
 // reviewGate is the ruleset a resolved repo's review value asks for, or

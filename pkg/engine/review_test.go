@@ -58,6 +58,20 @@ func TestReviewGate(t *testing.T) {
 				DismissStaleReviewsOnPush: true,
 			},
 		},
+		"required with a bypass team: the team merges through a pull request, past the gate": {
+			repo: registry.Resolved{
+				Review:            registry.ReviewRequired,
+				ReviewBypassTeams: []string{"role-release"},
+				Protection:        registry.ResolvedProtection{Enabled: true, RequiredChecks: []string{"check"}},
+			},
+			want: &registry.BranchRuleset{
+				Name:              registry.ReviewRulesetName,
+				Pattern:           defaultBranchRef,
+				RequiredApprovals: 1,
+				BypassOrgAdmins:   true,
+				BypassTeams:       []string{"role-release"},
+			},
+		},
 		"required with no classic rule: the ruleset is the only place the checks can live": {
 			repo: registry.Resolved{
 				Review:     registry.ReviewRequired,

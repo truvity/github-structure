@@ -91,6 +91,46 @@ func TestDeployBranchRulesetsBypassTeamIsPullRequestOnly(t *testing.T) {
 	}, got)
 }
 
+// The `review: required` gate carries review_bypass_teams as Team actors in
+// bypass mode pull_request beside the org-admin bypass it always had: the
+// team merges a pull request past the approval and a direct push stays
+// refused. The gate used to be rendered with no teams at all, so this is the
+// path that would have failed with "not deployed".
+func TestDeployReviewGateBypassTeamIsPullRequestOnly(t *testing.T) {
+	mocks := &teamIDMocks{seen: map[string]resource.PropertyMap{}}
+
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		provider, err := github.NewProvider(ctx, "gh", &github.ProviderArgs{})
+		if err != nil {
+			return err
+		}
+
+		release, err := github.NewTeam(ctx, "team-release", &github.TeamArgs{Name: pulumi.String("release")}, pulumi.Provider(provider))
+		if err != nil {
+			return err
+		}
+
+		return deployReviewGate(ctx, "widget", nil, registry.Resolved{
+			Review:            registry.ReviewRequired,
+			ReviewBypassTeams: []string{"release"},
+			Protection:        registry.ResolvedProtection{Enabled: true, RequiredChecks: []string{"check"}},
+		}, map[string]*github.Team{"release": release}, provider)
+	}, pulumi.WithMocks("proj", "stack", mocks))
+	require.NoError(t, err)
+
+	in, ok := mocks.seen["ruleset-widget-"+registry.ReviewRulesetName]
+	require.True(t, ok, "the gate is declared under its live name; got %v", mocks.seen)
+
+	var got [][2]string
+
+	for _, v := range in["bypassActors"].ArrayValue() {
+		a := v.ObjectValue()
+		got = append(got, [2]string{a["actorType"].StringValue(), a["bypassMode"].StringValue()})
+	}
+
+	assert.Equal(t, [][2]string{{"OrganizationAdmin", "always"}, {"Team", "pull_request"}}, got)
+}
+
 // A team the ruleset names but the run never deployed fails the run, by
 // name, instead of rendering a ruleset with that actor missing.
 func TestDeployBranchRulesetsUndeployedBypassTeamFails(t *testing.T) {
