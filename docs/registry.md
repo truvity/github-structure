@@ -56,6 +56,14 @@ orgs:
         {pattern: refs/tags/…, bypass_teams: […], bypass_apps: […]}
                                   # also rules: […] and no_bypass: true,
                                   # see "A tag ruleset's rules" below
+    branch_rulesets:              # NAMED branch rulesets, written once; a
+      <name>:                     # row references one by name below. The
+        {pattern: ~DEFAULT_BRANCH, …}  # body is a row's, minus `name`
+    gates:                        # what the library's gate shapes
+      sre_team: <team slug>       # (config-repo, gitops, product) are
+      devops_team: <team slug>    # parameterised by: teams and one App,
+      release_team: <team slug>   # by slug, never an id
+      writeback_app: <App slug>
     checks_waived:                # waivers grouped by REASON: the text
       <reason>: [<name>, …]       # once, the repositories as a list
     repos:
@@ -66,6 +74,11 @@ orgs:
                                   # preset's. No reason: required — which
                                   # repos need a reviewed merge is a fact
                                   # about them, not a settings deviation.
+        review_bypass_teams: [<team>]  # optional; org teams that merge past
+                                  # the review: required gate through a pull
+                                  # request (bypass mode pull_request). Also
+                                  # allowed on a profile; the row wins, []
+                                  # opts out. Refused without review: required.
         review_dismiss_stale: true  # optional; the review: required gate
                                   # dismisses an approval when commits are
                                   # pushed. Also allowed on a profile; the
@@ -100,7 +113,9 @@ orgs:
              no_bypass: true}      # optional: no bypass actor at all (instead of bypass_teams)
         workflow_only_tags:       # tags only the repo's own release
           - deploy/pulumi/v*      # workflow may write (see below)
-        branch_rulesets: [...]
+        branch_rulesets:          # one-off bodies, the NAME of an org ruleset,
+          - config-repo           # or a built-in gate shape (see below)
+          - {name: …, pattern: ~DEFAULT_BRANCH, …}
         variables:                # the repo's own Actions variables:
           RELEASE_ROLE_ARN: arn:...:role/<name>       # NAME: plain value (see below)
         environments:             # deployment environments (see below)
@@ -225,7 +240,7 @@ do not write them, and the second block does not state `has_issues` or
 
 ## Written once at the org, landed on the rows at load
 
-Four things an estate would otherwise write per row are written once at
+Things an estate would otherwise write per row are written once at
 the org. Each resolves **at load** into exactly the rows it replaces, so
 resolution, entitlements, drift and preflight see one effective row —
 the structs they always saw — and an estate that adopts any of them
@@ -508,6 +523,81 @@ leaves them unsaid; a row that writes the field keeps what it wrote.
 Applied before validation, so an inherited `secret` on a nested team is
 refused exactly as a written one would be.
 
+**A named branch ruleset** is a body under the org's `branch_rulesets:`,
+keyed by the ruleset's display name, that a row's `branch_rulesets:` list
+names, exactly as for a tag ruleset (the key is the name; a one-off body
+under the same name stays allowed when it differs; a body that is an exact
+copy is refused, with the reference as the fix). The body is a row's body
+without `name`, held to the same rules whether or not any row references it.
+The same name twice in one repository is refused, as the engine keys a live
+ruleset on repository and name.
+
+```yaml
+orgs:
+  example:
+    branch_rulesets:
+      default-branch:
+        pattern: ~DEFAULT_BRANCH
+        required_approvals: 1
+        dismiss_stale_reviews_on_push: true
+        bypass_teams: [role-sre]
+    repos:
+      one:   {preset: private, branch_rulesets: [default-branch]}
+      other: {preset: private, branch_rulesets: [default-branch]}
+```
+
+**Gate shapes** are bodies the library ships, referenced the same way and
+parameterised by the org alone. The parameters are `orgs.<org>.gates:`, team
+slugs and one App slug (never an id: the App resolves from the live
+installations at deploy, as every bypass App does):
+
+```yaml
+orgs:
+  example:
+    gates:
+      sre_team: role-sre            # the team that merges through a pull request
+      devops_team: role-devops
+      release_team: role-release    # may be the same slug as sre_team
+      writeback_app: example-writeback   # the App that direct-pushes a delivery repo
+    repos:
+      infra:    {preset: private, branch_rulesets: [config-repo]}
+      delivery: {preset: private, branch_rulesets: [gitops]}
+      service:  {preset: private, branch_rulesets: [product]}
+```
+
+| shape | renders | needs |
+| -- | -- | -- |
+| `config-repo` | `default-branch`: `~DEFAULT_BRANCH`, one approval, code owner's review, stale approvals dismissed, deletion and force push blocked, `bypass_teams: [sre_team]`. `master-update`: `restrict_updates`, `bypass_teams: [devops_team, sre_team]`, `bypass_org_admins`. | `sre_team`, `devops_team` |
+| `gitops` | `master-check`: one approval and the `check` context, `bypass_apps: [writeback_app]`, `bypass_org_admins`, `bypass_teams: [sre_team]`. `owner-approval`: one code owner's approval, stale approvals dismissed, `bypass_apps: [writeback_app]`, `bypass_teams: [sre_team]`, no org-admin bypass. | `sre_team`, `writeback_app` |
+| `product` | the `review: required` gate with a bypass team: sets the row's `review: required` and `review_bypass_teams: [release_team]`, which renders `pr-approval` (see below). The row needs no `review:` line. | `release_team` |
+
+- **The rendered names are the live names**, on purpose: `default-branch`,
+  `master-update`, `master-check`, `owner-approval`, `pr-approval`. The
+  engine keys a ruleset on repository + name, so adopting a shape UPDATES
+  the live ruleset; a different name would replace it, with a window in
+  which the branch has no gate at all.
+- **A parameter that is missing is a load error** naming the shape and the
+  key (`gate shape "gitops" needs orgs.example.gates.writeback_app`), and a
+  `gates:` team the org does not have, or an App written as an id, is
+  refused whether or not a row uses it. A shape name is reserved: an org
+  ruleset under `config-repo`, `gitops` or `product` is refused.
+- **A shape lands next to one-offs, in the order written.** A delivery
+  repository whose own `master-update` also names a second App keeps that
+  ruleset inline beside `gitops`; the shape does not render it. A row body
+  that is an exact copy of what a shape renders under its name is refused,
+  as a copy of an org ruleset is; one that differs (a `default-branch`
+  without the deletion and force-push rules) is a one-off and stays until
+  its estate adopts the shape.
+- **Adopting `config-repo` adds two rules where a row lacks them.** Its
+  `default-branch` blocks deletion and force push; a row that wrote the same
+  ruleset without `block_deletion` and `block_force_push` gains both on the
+  first apply (an update of the live ruleset, never a replacement).
+- `product` is refused beside `review: none`, beside `review_bypass_teams`
+  (the shape names the team) and on an archived row.
+- A fragment's row may reference an org ruleset or a shape like it may an
+  org tag ruleset; the Apps and teams they name are the provider's choice,
+  not held to the fragment's ceiling.
+
 ## Runner groups — which repositories a group's runners take jobs from
 
 ```yaml
@@ -610,6 +700,19 @@ Sharp edges, all enforced by the loader:
       bypass_teams: [maintainers]
   ```
 - It lives on the repository ROW, never in `overrides:`.
+- `review_bypass_teams: [team]` (row, or profile with the row winning; `[]`
+  opts a row out of a profile's) lets the named org teams merge a pull
+  request past the `review: required` gate without being organization
+  admins: a standing function (release, SRE) that merges a reviewed
+  repository's pull requests itself. The teams ride the `pr-approval`
+  ruleset in bypass mode `pull_request`, as a branch ruleset's
+  `bypass_teams` do: the bypass is the merge of a pull request anyone can
+  read, and a direct push to the branch stays refused for the team. The
+  organization-admin bypass stays. A team the org does not declare, one
+  listed twice, a value without `review: required`, in `overrides:` or on
+  an archived repository is a load error; `github-drift` compares the
+  actors as for any ruleset. The `product` gate shape sets it from
+  `gates.release_team`.
 - `review_dismiss_stale: true` (row, or profile with the row winning)
   adds `dismiss_stale_reviews_on_push` to the rendered ruleset: pushing
   new commits to a pull request dismisses its approvals. Unset renders

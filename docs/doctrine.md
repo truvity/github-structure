@@ -43,7 +43,8 @@ and the deletion commit records why.
 The same rule scales up: anything an estate would otherwise write per
 row — a grant every repository gets, a tag ruleset eight repositories
 share, a waiver reason sixty rows repeat, a team's privacy — is written
-ONCE at the org and lands on the rows at load. The rows stay the unit
+ONCE at the org (or, for the gates every estate shares, ships with the library)
+and lands on the rows at load. The rows stay the unit
 the engine reads; the file stops carrying copies. `docs/registry.md`
 has each spelling.
 

@@ -246,6 +246,24 @@ type (
 		// Resolved at load into an ordinary row ruleset, so the engine,
 		// drift and preflight see the same struct they always did.
 		TagRulesets map[string]*TagRuleset `yaml:"tag_rulesets,omitempty"`
+		// BranchRulesets are the org's NAMED branch rulesets: a body written
+		// once, keyed by the ruleset's display name (the key IS the name),
+		// that a repository row references by that name inside its own
+		// `branch_rulesets:` list — exactly as TagRulesets works, and for
+		// the same reason: the same gate copied onto a dozen rows is one
+		// decision with a dozen chances to drift. A row may still write a
+		// one-off body, and a body identical to the org's under the same
+		// name is refused as a copy. Resolved at load into an ordinary row
+		// ruleset, so the engine, drift and preflight see the structs they
+		// always did. See gates.go for the library's own named shapes.
+		BranchRulesets map[string]*BranchRuleset `yaml:"branch_rulesets,omitempty"`
+		// Gates are the names the library's built-in gate shapes
+		// (config-repo, gitops, product) are parameterised by: two team
+		// slugs, a release team and one App slug, never ids. A row that
+		// references a shape needs the parameters the shape uses, and the
+		// loader refuses a reference whose parameter is missing. See
+		// gates.go.
+		Gates *Gates `yaml:"gates,omitempty"`
 		// Waivers are `checks_waived`, grouped by reason: the reason
 		// text once, and the repositories it covers as a list. It is the
 		// same fact as the row field — a repo whose CI does not report
@@ -557,6 +575,18 @@ type (
 		// any estate already carrying it there. Setting this without
 		// `review: required` is refused: there is no gate to carry it.
 		ReviewDismissStale *bool `yaml:"review_dismiss_stale,omitempty"`
+		// ReviewBypassTeams are org team slugs whose members may merge a
+		// pull request past the `review: required` gate without being
+		// organization admins: a standing function (release, SRE) that
+		// merges a reviewed-gate repository's pull requests itself. They
+		// ride the `pr-approval` ruleset the gate renders, in bypass mode
+		// `pull_request`, so a direct push stays refused for them and the
+		// bypass is a merge anyone can read — the semantics of
+		// BranchRuleset.BypassTeams. Unset inherits the preset's; an
+		// explicit empty list opts out of a preset that names some. Refused
+		// without `review: required`, in `overrides:`, and on an archived
+		// repository, for the reasons review_dismiss_stale is.
+		ReviewBypassTeams []string `yaml:"review_bypass_teams,omitempty"`
 		// ChecksWaived suspends the profile's required status checks for
 		// this repo, and its value is the reason.
 		//
@@ -714,6 +744,12 @@ type (
 		// and runs the required checks on that merge group. Bypass actors
 		// still skip it, like every other rule of the ruleset.
 		MergeQueue *MergeQueue `yaml:"merge_queue,omitempty"`
+		// Ref is the name a row wrote INSTEAD of a body — `branch_rulesets:
+		// [config-repo]` — pointing at an org-level named ruleset or at one
+		// of the library's gate shapes. Set by UnmarshalYAML when the list
+		// item is a bare string; replaced by the ruleset(s) it names at
+		// load, so it is never set on a Config that Load returned.
+		Ref string `yaml:"-"`
 	}
 
 	// MergeQueue is the merge-queue rule's settings. An omitted field takes
@@ -841,6 +877,10 @@ type (
 		// `review: required`, and refused on a preset that says
 		// otherwise.
 		ReviewDismissStale *bool `yaml:"review_dismiss_stale,omitempty"`
+		// ReviewBypassTeams is the preset's value for
+		// Repo.ReviewBypassTeams; the row wins. Only meaningful with
+		// `review: required`, and refused on a preset that says otherwise.
+		ReviewBypassTeams *[]string `yaml:"review_bypass_teams,omitempty"`
 	}
 
 	// ActionsSettings is the repo's GitHub Actions policy.
@@ -1095,6 +1135,10 @@ func (c *Config) finish() error {
 	}
 
 	if err := c.resolveTagRulesetRefs(); err != nil {
+		return fmt.Errorf("github.yaml: %w", err)
+	}
+
+	if err := c.resolveBranchRulesetRefs(); err != nil {
 		return fmt.Errorf("github.yaml: %w", err)
 	}
 
@@ -1383,6 +1427,17 @@ func validatePreset(name string, p *RepoSettings) error {
 		}
 	}
 
+	if p.ReviewBypassTeams != nil && len(*p.ReviewBypassTeams) > 0 && (p.Review == nil || *p.Review != ReviewRequired) {
+		return fmt.Errorf("preset %q: review_bypass_teams needs `review: %s` — they bypass that gate,"+
+			" and without one there is nothing to bypass", name, ReviewRequired)
+	}
+
+	if p.ReviewBypassTeams != nil {
+		if err := validateReviewBypassTeamSlugs(*p.ReviewBypassTeams); err != nil {
+			return fmt.Errorf("preset %q: %w", name, err)
+		}
+	}
+
 	if p.ReviewDismissStale != nil && *p.ReviewDismissStale && (p.Review == nil || *p.Review != ReviewRequired) {
 		return fmt.Errorf("preset %q: review_dismiss_stale needs `review: %s` — it configures that gate,"+
 			" and without one there is nothing to dismiss reviews on", name, ReviewRequired)
@@ -1538,6 +1593,25 @@ func (c *Config) validateOrg(login string, org *Org) error {
 	// first use is a trap somebody else springs.
 	for _, name := range sortedKeys(org.TagRulesets) {
 		if err := validateTagRuleset(login, "tag_rulesets", org, org.TagRulesets[name], name); err != nil {
+			return err
+		}
+	}
+
+	if err := org.Gates.validate(login, org); err != nil {
+		return err
+	}
+
+	for _, name := range sortedKeys(org.BranchRulesets) {
+		rs := org.BranchRulesets[name]
+		if rs == nil {
+			return fmt.Errorf("org %q branch_rulesets %q: empty definition", login, name)
+		}
+
+		if rs.Ref != "" {
+			return fmt.Errorf("org %q branch_rulesets %q: an org-level ruleset is a body, not a reference", login, name)
+		}
+
+		if err := validateBranchRuleset(login, "branch_rulesets", org, rs); err != nil {
 			return err
 		}
 	}
@@ -1726,6 +1800,11 @@ func (c *Config) validateRepos(login string, org *Org) error {
 				" write `review: %s` next to `preset:`", login, name, *repo.Overrides.Review)
 		}
 
+		if repo.Overrides != nil && repo.Overrides.ReviewBypassTeams != nil {
+			return fmt.Errorf("org %q repo %q: review_bypass_teams belongs on the repository row, not in overrides —"+
+				" write it next to `review:`", login, name)
+		}
+
 		// Same reasoning as `review`: a row field, never an override.
 		if repo.Overrides != nil && repo.Overrides.ReviewDismissStale != nil {
 			return fmt.Errorf("org %q repo %q: review_dismiss_stale belongs on the repository row, not in overrides —"+
@@ -1817,6 +1896,11 @@ func (c *Config) validateRepos(login string, org *Org) error {
 					" repository is read-only and takes no pull requests. Delete the field, or unarchive", login, name)
 			}
 
+			if repo.ReviewBypassTeams != nil {
+				return fmt.Errorf("org %q repo %q: archived, so review_bypass_teams does nothing — an archived"+
+					" repository is read-only and takes no pull requests. Delete the field, or unarchive", login, name)
+			}
+
 			if repo.ImmutableReleases != nil {
 				return fmt.Errorf("org %q repo %q: archived, so immutable_releases does nothing — GitHub does not"+
 					" write the setting of an archived repository. Delete the field, or unarchive", login, name)
@@ -1855,7 +1939,7 @@ func (c *Config) validateRepos(login string, org *Org) error {
 		// repo lands in while its checks are waived.
 		resolved := c.Resolve(repo)
 
-		if err := c.validateReview(login, name, repo, resolved); err != nil {
+		if err := c.validateReview(login, name, org, repo, resolved); err != nil {
 			return err
 		}
 
@@ -1879,7 +1963,7 @@ func (c *Config) validateRepos(login string, org *Org) error {
 // become a merge here?" from one line. That only holds while the older
 // spellings — a classic approval block, a hand-written approval ruleset
 // — cannot sit next to it saying something else.
-func (c *Config) validateReview(login, name string, repo *Repo, resolved Resolved) error {
+func (c *Config) validateReview(login, name string, org *Org, repo *Repo, resolved Resolved) error {
 	// A dismissal flag with no gate to carry it is a setting that does
 	// nothing; refuse it rather than let it read as protection. A row
 	// that says `review: none` over a preset's `true` must also say
@@ -1888,6 +1972,22 @@ func (c *Config) validateReview(login, name string, repo *Repo, resolved Resolve
 		return fmt.Errorf("org %q repo %q: review_dismiss_stale is true but review is %q —"+
 			" it configures the `review: %s` gate; set review, or set review_dismiss_stale: false",
 			login, name, resolved.Review, ReviewRequired)
+	}
+
+	if resolved.Review != ReviewRequired && len(resolved.ReviewBypassTeams) > 0 {
+		return fmt.Errorf("org %q repo %q: review_bypass_teams %v but review is %q —"+
+			" they bypass the `review: %s` gate; set review, or set review_bypass_teams: []",
+			login, name, resolved.ReviewBypassTeams, resolved.Review, ReviewRequired)
+	}
+
+	if err := validateReviewBypassTeamSlugs(resolved.ReviewBypassTeams); err != nil {
+		return fmt.Errorf("org %q repo %q: %w", login, name, err)
+	}
+
+	for _, team := range resolved.ReviewBypassTeams {
+		if _, ok := org.Teams[team]; !ok {
+			return fmt.Errorf("org %q repo %q: review_bypass_teams: team %q is not in this org's teams", login, name, team)
+		}
 	}
 
 	if resolved.Review == "" {
@@ -1942,6 +2042,26 @@ func (c *Config) validateReview(login, name string, repo *Repo, resolved Resolve
 			return fmt.Errorf("org %q repo %q: branch ruleset %q collides with the one `review` renders —"+
 				" rename it, or drop it and let review own the gate", login, name, rs.Name)
 		}
+	}
+
+	return nil
+}
+
+// validateReviewBypassTeamSlugs refuses a bypass team list that is not a
+// list of distinct, well-formed slugs. Whether the org has the team is the
+// row's question (validateReview), the preset's has no org.
+func validateReviewBypassTeamSlugs(teams []string) error {
+	seen := make(map[string]bool, len(teams))
+
+	for _, team := range teams {
+		switch {
+		case !slugPattern.MatchString(team):
+			return fmt.Errorf("review_bypass_teams: %q is not a team slug", team)
+		case seen[team]:
+			return fmt.Errorf("review_bypass_teams: %q is listed twice", team)
+		}
+
+		seen[team] = true
 	}
 
 	return nil
@@ -2112,64 +2232,92 @@ func validateTagRules(login, where, name string, rs *TagRuleset) error {
 // enforcing something, and bypassable — without a bypass the gate
 // belongs in classic protection (see the BranchRuleset field comment).
 func validateBranchRulesets(login, name string, org *Org, repo *Repo) error {
+	where := fmt.Sprintf("repo %q", name)
+	seen := make(map[string]bool, len(repo.BranchRulesets))
+
 	for i, rs := range repo.BranchRulesets {
 		switch {
+		case rs != nil && rs.Ref != "":
+			// Load resolves references before validating; a Config built
+			// by hand and validated directly still has to be told.
+			return fmt.Errorf("org %q repo %q: branch_rulesets[%d] references %q, which was never resolved —"+
+				" load the registry with Load, or write the body", login, name, i, rs.Ref)
 		case rs == nil || rs.Name == "":
 			return fmt.Errorf("org %q repo %q: branch_rulesets[%d]: name is required", login, name, i)
-		case rs.Pattern == "":
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: pattern is required", login, name, rs.Name)
-		case !rs.enforcesSomething():
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: required_approvals must be positive,"+
-				" required_checks non-empty, or a rule (require_pull_request, block_deletion,"+
-				" block_force_push, restrict_updates, merge_queue) set — a ruleset enforcing nothing is noise", login, name, rs.Name)
-		case rs.NoBypass && rs.hasBypass():
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: no_bypass contradicts the bypass_apps,"+
-				" bypass_org_admins or bypass_teams it also names — keep one", login, name, rs.Name)
-		case !rs.NoBypass && !rs.hasBypass():
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: a bypass is required (bypass_apps,"+
-				" bypass_org_admins or bypass_teams) — without one this belongs in classic protection."+
-				" A ruleset nobody may bypass, on a branch classic protection cannot reach, says"+
-				" `no_bypass: true`", login, name, rs.Name)
-		case len(rs.AllowedMergeMethods) > 0 && !rs.requiresPullRequest():
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: allowed_merge_methods is a setting of the"+
-				" pull_request rule — add require_pull_request: true or required_approvals", login, name, rs.Name)
-		case rs.RequireCodeOwnerReview && !rs.requiresPullRequest():
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: require_code_owner_review is a setting of the"+
-				" pull_request rule — add required_approvals or require_pull_request: true", login, name, rs.Name)
-		case rs.RestrictUpdates && rs.NoBypass:
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: restrict_updates with no_bypass freezes the"+
-				" branch for everybody — name who may merge (bypass_teams, bypass_apps or bypass_org_admins)",
-				login, name, rs.Name)
-		case rs.UpdateAllowsFetchAndMerge && !rs.RestrictUpdates:
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: update_allows_fetch_and_merge is a setting of"+
-				" the update rule — add restrict_updates: true", login, name, rs.Name)
-		case rs.StrictChecks && len(rs.RequiredChecks) == 0:
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: strict_checks needs required_checks —"+
-				" there is no check to be strict about", login, name, rs.Name)
+		case seen[rs.Name]:
+			// Two rulesets of one name are one live resource: the engine
+			// keys it on repository + name.
+			return fmt.Errorf("org %q repo %q: branch ruleset %q declared twice", login, name, rs.Name)
 		}
 
-		for _, method := range rs.AllowedMergeMethods {
-			if !validMergeMethods[method] {
-				return fmt.Errorf("org %q repo %q: branch ruleset %q: allowed_merge_methods %q is not one of"+
-					" merge, squash, rebase", login, name, rs.Name, method)
-			}
-		}
+		seen[rs.Name] = true
 
-		for _, team := range rs.BypassTeams {
-			if _, ok := org.Teams[team]; !ok {
-				return fmt.Errorf("org %q repo %q: branch ruleset %q: bypass team %q is not in this org's teams",
-					login, name, rs.Name, team)
-			}
+		if err := validateBranchRuleset(login, where, org, rs); err != nil {
+			return err
 		}
+	}
 
-		// See validateTagRulesets: spelling at load, existence at deploy.
-		if err := refuseAppIDSpellings(rs.BypassApps); err != nil {
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: %w", login, name, rs.Name, err)
-		}
+	return nil
+}
 
-		if err := rs.MergeQueue.validate(); err != nil {
-			return fmt.Errorf("org %q repo %q: branch ruleset %q: merge_queue: %w", login, name, rs.Name, err)
+// validateBranchRuleset holds one ruleset body, wherever it was written, to
+// the rules a branch ruleset must satisfy. `where` names the place for the
+// error: a repository row, or the org's own list.
+func validateBranchRuleset(login, where string, org *Org, rs *BranchRuleset) error {
+	switch {
+	case rs.Pattern == "":
+		return fmt.Errorf("org %q %s: branch ruleset %q: pattern is required", login, where, rs.Name)
+	case !rs.enforcesSomething():
+		return fmt.Errorf("org %q %s: branch ruleset %q: required_approvals must be positive,"+
+			" required_checks non-empty, or a rule (require_pull_request, block_deletion,"+
+			" block_force_push, restrict_updates, merge_queue) set — a ruleset enforcing nothing is noise", login, where, rs.Name)
+	case rs.NoBypass && rs.hasBypass():
+		return fmt.Errorf("org %q %s: branch ruleset %q: no_bypass contradicts the bypass_apps,"+
+			" bypass_org_admins or bypass_teams it also names — keep one", login, where, rs.Name)
+	case !rs.NoBypass && !rs.hasBypass():
+		return fmt.Errorf("org %q %s: branch ruleset %q: a bypass is required (bypass_apps,"+
+			" bypass_org_admins or bypass_teams) — without one this belongs in classic protection."+
+			" A ruleset nobody may bypass, on a branch classic protection cannot reach, says"+
+			" `no_bypass: true`", login, where, rs.Name)
+	case len(rs.AllowedMergeMethods) > 0 && !rs.requiresPullRequest():
+		return fmt.Errorf("org %q %s: branch ruleset %q: allowed_merge_methods is a setting of the"+
+			" pull_request rule — add require_pull_request: true or required_approvals", login, where, rs.Name)
+	case rs.RequireCodeOwnerReview && !rs.requiresPullRequest():
+		return fmt.Errorf("org %q %s: branch ruleset %q: require_code_owner_review is a setting of the"+
+			" pull_request rule — add required_approvals or require_pull_request: true", login, where, rs.Name)
+	case rs.RestrictUpdates && rs.NoBypass:
+		return fmt.Errorf("org %q %s: branch ruleset %q: restrict_updates with no_bypass freezes the"+
+			" branch for everybody — name who may merge (bypass_teams, bypass_apps or bypass_org_admins)",
+			login, where, rs.Name)
+	case rs.UpdateAllowsFetchAndMerge && !rs.RestrictUpdates:
+		return fmt.Errorf("org %q %s: branch ruleset %q: update_allows_fetch_and_merge is a setting of"+
+			" the update rule — add restrict_updates: true", login, where, rs.Name)
+	case rs.StrictChecks && len(rs.RequiredChecks) == 0:
+		return fmt.Errorf("org %q %s: branch ruleset %q: strict_checks needs required_checks —"+
+			" there is no check to be strict about", login, where, rs.Name)
+	}
+
+	for _, method := range rs.AllowedMergeMethods {
+		if !validMergeMethods[method] {
+			return fmt.Errorf("org %q %s: branch ruleset %q: allowed_merge_methods %q is not one of"+
+				" merge, squash, rebase", login, where, rs.Name, method)
 		}
+	}
+
+	for _, team := range rs.BypassTeams {
+		if _, ok := org.Teams[team]; !ok {
+			return fmt.Errorf("org %q %s: branch ruleset %q: bypass team %q is not in this org's teams",
+				login, where, rs.Name, team)
+		}
+	}
+
+	// See validateTagRulesets: spelling at load, existence at deploy.
+	if err := refuseAppIDSpellings(rs.BypassApps); err != nil {
+		return fmt.Errorf("org %q %s: branch ruleset %q: %w", login, where, rs.Name, err)
+	}
+
+	if err := rs.MergeQueue.validate(); err != nil {
+		return fmt.Errorf("org %q %s: branch ruleset %q: merge_queue: %w", login, where, rs.Name, err)
 	}
 
 	return nil
