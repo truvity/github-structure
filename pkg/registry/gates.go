@@ -46,7 +46,12 @@ const (
 	// direct push: master-check (one approval and the `check` context) and
 	// owner-approval (one code owner's approval, stale ones dismissed), the
 	// write-back App bypassing both and SRE bypassing through a pull
-	// request. Needs gates.sre_team and gates.writeback_app.
+	// request. When gates.automation_app is set it renders a third,
+	// master-update (only devops, SRE, org admins and the two Apps may
+	// update the branch), because that App merges the promotion pull
+	// requests and an auto-merge never applies a bypass, so the App must be
+	// one. Needs gates.sre_team and gates.writeback_app; also
+	// gates.devops_team and gates.automation_app for master-update.
 	GateGitops = "gitops"
 	// GateProduct is the `review: required` gate with a bypass team: the
 	// pr-approval ruleset, plus gates.release_team merging through a pull
@@ -88,6 +93,12 @@ type Gates struct {
 	// repository's default branch by direct push (a promotion tool's
 	// write-back App). A slug, resolved at deploy like every bypass App.
 	WritebackApp string `yaml:"writeback_app,omitempty"`
+	// AutomationApp is the slug of the App that merges a delivery
+	// repository's promotion pull requests. Optional: when set, the gitops
+	// shape also renders master-update, with this App and the write-back
+	// App bypassing it; when unset, gitops renders its two rulesets only.
+	// Setting it needs devops_team, which master-update names.
+	AutomationApp string `yaml:"automation_app,omitempty"`
 }
 
 // need returns the parameter's value or an error naming where to set it.
@@ -104,6 +115,8 @@ func (g *Gates) need(login, shape, key string) (string, error) {
 			v = g.ReleaseTeam
 		case "writeback_app":
 			v = g.WritebackApp
+		case "automation_app":
+			v = g.AutomationApp
 		}
 	}
 
@@ -134,14 +147,26 @@ func (g *Gates) validate(login string, org *Org) error {
 		}
 	}
 
-	if g.WritebackApp != "" {
-		if !slugPattern.MatchString(g.WritebackApp) {
-			return fmt.Errorf("org %q: gates.writeback_app %q is not an App slug", login, g.WritebackApp)
+	for _, app := range []struct{ key, slug string }{
+		{"writeback_app", g.WritebackApp}, {"automation_app", g.AutomationApp},
+	} {
+		if app.slug == "" {
+			continue
 		}
 
-		if err := refuseAppIDSpelling(g.WritebackApp); err != nil {
-			return fmt.Errorf("org %q: gates.writeback_app: %w", login, err)
+		if !slugPattern.MatchString(app.slug) {
+			return fmt.Errorf("org %q: gates.%s %q is not an App slug", login, app.key, app.slug)
 		}
+
+		if err := refuseAppIDSpelling(app.slug); err != nil {
+			return fmt.Errorf("org %q: gates.%s: %w", login, app.key, err)
+		}
+	}
+
+	if g.AutomationApp != "" && g.AutomationApp == g.WritebackApp {
+		return fmt.Errorf("org %q: gates.automation_app and gates.writeback_app are the same App %q —"+
+			" they are two Apps (one pushes pins, one merges promotions); name each or leave automation_app out",
+			login, g.AutomationApp)
 	}
 
 	return nil
@@ -195,7 +220,7 @@ func (g *Gates) renderGate(login, shape string) ([]*BranchRuleset, error) {
 			return nil, err
 		}
 
-		return []*BranchRuleset{
+		rulesets := []*BranchRuleset{
 			{
 				Name:              "master-check",
 				Pattern:           DefaultBranchRef,
@@ -217,7 +242,29 @@ func (g *Gates) renderGate(login, shape string) ([]*BranchRuleset, error) {
 				BypassApps:                []string{app},
 				BypassTeams:               []string{sre},
 			},
-		}, nil
+		}
+
+		if g == nil || g.AutomationApp == "" {
+			return rulesets, nil
+		}
+
+		devops, err := g.need(login, shape, "devops_team")
+		if err != nil {
+			return nil, fmt.Errorf("%w (gates.automation_app is set, so gitops renders master-update, which names it)", err)
+		}
+
+		// Only devops, SRE, org admins and the two Apps update the branch.
+		// The write-back App keeps its direct pin commits; the automation
+		// App merges the promotion pull requests, and an auto-merge never
+		// applies a bypass, so it must be one.
+		return append(rulesets, &BranchRuleset{
+			Name:            "master-update",
+			Pattern:         DefaultBranchRef,
+			RestrictUpdates: true,
+			BypassApps:      []string{app, g.AutomationApp},
+			BypassTeams:     []string{devops, sre},
+			BypassOrgAdmins: true,
+		}), nil
 	default:
 		return nil, fmt.Errorf("gate shape %q renders no ruleset of its own", shape)
 	}
@@ -397,7 +444,7 @@ func (c *Config) resolveBranchRulesetRefs() error {
 			def.Name = name
 		}
 
-		shapeBodies := map[string]*BranchRuleset{}
+		shapeBodies := map[string][]*BranchRuleset{}
 
 		for _, shape := range GateShapeNames() {
 			rendered, err := org.Gates.renderGate(login, shape)
@@ -406,7 +453,7 @@ func (c *Config) resolveBranchRulesetRefs() error {
 			}
 
 			for _, rs := range rendered {
-				shapeBodies[rs.Name] = rs
+				shapeBodies[rs.Name] = append(shapeBodies[rs.Name], rs)
 			}
 		}
 
@@ -420,7 +467,7 @@ func (c *Config) resolveBranchRulesetRefs() error {
 	return nil
 }
 
-func (c *Config) resolveRowBranchRulesets(login, repoName string, org *Org, shapeBodies map[string]*BranchRuleset) error {
+func (c *Config) resolveRowBranchRulesets(login, repoName string, org *Org, shapeBodies map[string][]*BranchRuleset) error {
 	repo := org.Repos[repoName]
 	if repo == nil || len(repo.BranchRulesets) == 0 {
 		return nil
@@ -442,10 +489,12 @@ func (c *Config) resolveRowBranchRulesets(login, repoName string, org *Org, shap
 					" reference it by name instead of writing the body again", login, repoName, rs.Name)
 			}
 
-			if shape, defined := shapeBodies[rs.Name]; defined && shape.sameBody(rs) {
-				return fmt.Errorf("org %q repo %q: branch ruleset %q is a copy of what a built-in gate shape renders —"+
-					" reference the shape (%s) by name instead of writing the body again",
-					login, repoName, rs.Name, strings.Join(GateShapeNames(), ", "))
+			for _, shape := range shapeBodies[rs.Name] {
+				if shape.sameBody(rs) {
+					return fmt.Errorf("org %q repo %q: branch ruleset %q is a copy of what a built-in gate shape renders —"+
+						" reference the shape (%s) by name instead of writing the body again",
+						login, repoName, rs.Name, strings.Join(GateShapeNames(), ", "))
+				}
 			}
 
 			resolved = append(resolved, rs)

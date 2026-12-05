@@ -64,6 +64,7 @@ orgs:
       devops_team: <team slug>    # parameterised by: teams and one App,
       release_team: <team slug>   # by slug, never an id
       writeback_app: <App slug>
+      automation_app: <App slug>  # optional; gitops also renders master-update
     checks_waived:                # waivers grouped by REASON: the text
       <reason>: [<name>, …]       # once, the repositories as a list
     repos:
@@ -559,6 +560,7 @@ orgs:
       devops_team: role-devops
       release_team: role-release    # may be the same slug as sre_team
       writeback_app: example-writeback   # the App that direct-pushes a delivery repo
+      automation_app: example-automation # optional: the App that merges its promotion PRs
     repos:
       infra:    {preset: private, branch_rulesets: [config-repo]}
       delivery: {preset: private, branch_rulesets: [gitops]}
@@ -568,7 +570,7 @@ orgs:
 | shape | renders | needs |
 | -- | -- | -- |
 | `config-repo` | `default-branch`: `~DEFAULT_BRANCH`, one approval, code owner's review, stale approvals dismissed, deletion and force push blocked, `bypass_teams: [sre_team]`. `master-update`: `restrict_updates`, `bypass_teams: [devops_team, sre_team]`, `bypass_org_admins`. | `sre_team`, `devops_team` |
-| `gitops` | `master-check`: one approval and the `check` context, `bypass_apps: [writeback_app]`, `bypass_org_admins`, `bypass_teams: [sre_team]`. `owner-approval`: one code owner's approval, stale approvals dismissed, `bypass_apps: [writeback_app]`, `bypass_teams: [sre_team]`, no org-admin bypass. | `sre_team`, `writeback_app` |
+| `gitops` | `master-check`: one approval and the `check` context, `bypass_apps: [writeback_app]`, `bypass_org_admins`, `bypass_teams: [sre_team]`. `owner-approval`: one code owner's approval, stale approvals dismissed, `bypass_apps: [writeback_app]`, `bypass_teams: [sre_team]`, no org-admin bypass. With `gates.automation_app` set, also `master-update`: `restrict_updates`, `bypass_apps: [writeback_app, automation_app]`, `bypass_teams: [devops_team, sre_team]`, `bypass_org_admins`. | `sre_team`, `writeback_app`; with `automation_app` also `devops_team` |
 | `product` | the `review: required` gate with a bypass team: sets the row's `review: required` and `review_bypass_teams: [release_team]`, which renders `pr-approval` (see below). The row needs no `review:` line. | `release_team` |
 
 - **The rendered names are the live names**, on purpose: `default-branch`,
@@ -581,9 +583,17 @@ orgs:
   `gates:` team the org does not have, or an App written as an id, is
   refused whether or not a row uses it. A shape name is reserved: an org
   ruleset under `config-repo`, `gitops` or `product` is refused.
-- **A shape lands next to one-offs, in the order written.** A delivery
-  repository whose own `master-update` also names a second App keeps that
-  ruleset inline beside `gitops`; the shape does not render it. A row body
+- **`gates.automation_app` is optional, and decides whether `gitops`
+  renders `master-update`.** Unset, `gitops` renders its two rulesets only
+  (a repository that wants no update restriction). Set, a third follows,
+  named `master-update` as live: only devops, SRE, org admins and the two
+  Apps update the branch, the write-back App keeping its direct pin commits
+  and the automation App merging the promotion pull requests (an auto-merge
+  never applies a bypass, so that App must be one). The two Apps must differ.
+  `config-repo` also renders a `master-update` (Apps-less), so a row cannot
+  reference both when `automation_app` is set: the same name twice is
+  refused.
+- **A shape lands next to one-offs, in the order written.** A row body
   that is an exact copy of what a shape renders under its name is refused,
   as a copy of an org ruleset is; one that differs (a `default-branch`
   without the deletion and force-push rules) is a one-off and stays until
