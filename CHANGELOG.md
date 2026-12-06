@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## v0.39.0
+
+### Added
+
+- **An org Actions secret takes `adopt: overwrite`** (`settings.actions.secrets.<NAME>.adopt`), the field the sluis org-settings controller reads to take over a secret GitHub already holds and the controller did not write (sluis ADR 0082 D3, [sluis#2058](https://github.com/truvity/sluis/issues/2058)). With it the controller's next `enforce` pass writes the declared value over GitHub's; without it such a secret stays held, because its value cannot be compared. The library reads, writes and deletes no secret, so the field only loads, where the strict loader refused it before; `overwrite` is its only value and any other is refused at load, naming the secret. **A secret adopted this way is fully managed: dropping it from the registry later deletes it on GitHub**, under the controller's removal rules (`removal held` included). Variables and security configurations have no field: the controller adopts them on an exact match. `registry.AdoptOverwrite` names the value. **Adoption:** nothing to change; a secret without the key says nothing, and the field is one-shot, so take it out once the controller reports it stale.
+
 ## v0.38.0
 
 **Breaking for a pin bump:** a registry that still declares `presets: private` or `public` as an exact copy of the built-in fails to load on v0.38.0. Delete the `private`/`public` preset copies in the same pull request that bumps the pin; the resolved state stays byte-identical.

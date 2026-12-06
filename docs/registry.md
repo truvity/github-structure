@@ -876,6 +876,37 @@ settings:
           derive_preset: public
 ```
 
+A secret may also say `adopt: overwrite`:
+
+```yaml
+    secrets:
+      RENOVATE_APP_PRIVATE_KEY:
+        adopt: overwrite           # the only value; leave the key out for none
+```
+
+The field is for the sluis org-settings controller, which a vendor's
+org-settings renderer feeds from this registry ([sluis ADR
+0082](https://github.com/truvity/sluis/blob/master/docs/decisions/0082-the-github-controller-adopts-an-organisation-setting-it-did-not-create-on-a-match.md)).
+This library reads, writes and deletes no secret, so for it the field only
+loads and is checked: any value but `overwrite` is refused at load.
+
+- Without it, a secret GitHub already holds that the controller did not write
+  stays *held*: its value cannot be read, so a match cannot be shown.
+- With it, the controller's next `enforce` pass writes the declared value
+  over GitHub's and records the name. Its `report` pass says `would adopt:
+  overwrite` first, so read the report before moving the organisation to
+  `enforce`.
+- It is one-shot. Once the controller has the name on record the field does
+  nothing, and the controller's report flags it as stale: take it out then.
+- **Dropping an adopted secret from the registry deletes it on GitHub**,
+  under the controller's removal rules (including its `removal held` guard
+  on a mass removal). Adoption is the one way the controller's reach over
+  what it may delete grows; keep a secret the organisation still needs.
+- Secrets only. An org variable or a security configuration GitHub already
+  holds is adopted by the controller when its value (or settings) match
+  exactly, with no field here; one that differs is held until GitHub or
+  the registry is made to match.
+
 Why derived: a hand-kept list is the entitlement dead zone. Workflows on
 unentitled repos "skip cleanly" — renovate silently never ran on seven
 repos (found twice: two repos 2026-08-25, seven more
