@@ -4,6 +4,10 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## v0.37.2
+
+- Dependency updates.
+
 ## v0.38.0
 
 **Breaking for a pin bump:** a registry that still declares `presets: private` or `public` as an exact copy of the built-in fails to load on v0.38.0. Delete the `private`/`public` preset copies in the same pull request that bumps the pin; the resolved state stays byte-identical.
