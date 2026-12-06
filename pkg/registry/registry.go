@@ -78,6 +78,11 @@ const (
 	PrivacySecret = "secret"
 )
 
+// AdoptOverwrite is the one value of an org secret's `adopt`: the sluis
+// org-settings controller takes over a secret GitHub already holds by writing
+// the document's value over it.
+const AdoptOverwrite = "overwrite"
+
 // Team notification settings.
 const (
 	NotificationsEnabled  = "enabled"
@@ -396,6 +401,18 @@ type (
 		// Scope declares the selected-repo membership (visibility
 		// `selected` only).
 		Scope *EntitlementScope `yaml:"scope,omitempty"`
+		// Adopt, when AdoptOverwrite, tells the sluis org-settings
+		// controller to take over a secret GitHub already holds and the
+		// controller did not write: its next enforce pass writes the
+		// document's value over GitHub's (sluis ADR 0082 D3). Empty: a
+		// secret GitHub holds stays held, because its value cannot be
+		// compared. A vendor's org-settings renderer passes the field to
+		// the controller; this library reads, writes and deletes no
+		// secret, so the field only loads and is checked. Dropping the
+		// name from the registry later removes the adopted secret from
+		// GitHub (ADR 0082 D7). Secrets only: a variable or a security
+		// configuration is adopted on an exact match, with no field.
+		Adopt string `yaml:"adopt,omitempty"`
 	}
 
 	// EntitlementScope is a DERIVED selected-repo set: a profile-wide
@@ -1641,6 +1658,10 @@ func (c *Config) validateOrg(login string, org *Org) error {
 			s := org.Settings.Actions.Secrets[name]
 			if v := s.Visibility; v != "" && v != "private" && v != "selected" && v != "all" {
 				return fmt.Errorf("org %q: secret %s: visibility %q must be private, selected or all", login, name, v)
+			}
+
+			if s.Adopt != "" && s.Adopt != AdoptOverwrite {
+				return fmt.Errorf("org %q: secret %s: adopt %q must be %q, the only value it takes (or leave it out)", login, name, s.Adopt, AdoptOverwrite)
 			}
 
 			if err := c.validateEntitlementScope(login, org, "secret "+name, s.Visibility, s.Scope); err != nil {
