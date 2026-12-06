@@ -6,6 +6,8 @@ taking a new one.
 
 ## v0.38.0
 
+**Breaking for a pin bump:** a registry that still declares `presets: private` or `public` as an exact copy of the built-in fails to load on v0.38.0. Delete the `private`/`public` preset copies in the same pull request that bumps the pin; the resolved state stays byte-identical.
+
 ### Added
 
 - **The library ships the presets `private` and `public`.** Three estates carried the same two presets line for line; a registry that omits `presets:` (or omits one of these names) now gets the built-in, with exactly the content the estates wrote (`private`: `review: none`, `master`, no merge commit, auto-merge, branch deleted on merge, no issues, wiki, projects or downloads, a write workflow token that may approve, protection with `check` required and no `enforce_admins`; `public`: the same minus the closed-code lines, `visibility: public`, rebase only, forking on). `registry.BuiltinPresetNames()` lists them. **A declaration of the same name keeps its own, whole** (nothing is merged from the built-in), **and an exact copy of the built-in is refused at load**, judged on what the preset means over GitHub's defaults, with "delete it" as the fix. **Adoption:** delete the `private:` and `public:` blocks from `presets:` (and `presets:` itself when nothing else is left); the resolved state is byte-identical. An estate that upgrades without deleting them fails to load, naming the preset: that is the signal, not a regression.
