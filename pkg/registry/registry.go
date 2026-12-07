@@ -604,6 +604,22 @@ type (
 		// without `review: required`, in `overrides:`, and on an archived
 		// repository, for the reasons review_dismiss_stale is.
 		ReviewBypassTeams []string `yaml:"review_bypass_teams,omitempty"`
+		// ReviewBypassApps are App slugs that may merge a pull request
+		// past the `review: required` gate: an automation (a release bot)
+		// that merges a reviewed-gate repository's pull requests itself
+		// without being an organization admin. Like ReviewBypassTeams they
+		// ride the `pr-approval` ruleset in bypass mode `pull_request`, NOT
+		// `always`: the App bypasses through a pull request only, so a
+		// direct push stays refused for it. (A branch ruleset's
+		// `bypass_apps` stay `always`, which a promotion App's direct
+		// commits depend on; see BranchRuleset.BypassAppsPullRequest.) Each
+		// slug is resolved against the Apps INSTALLED on the org at deploy,
+		// as `bypass_apps` are. Unset inherits the preset's; an explicit
+		// empty list opts out of a preset that names some. Refused without
+		// `review: required`, in `overrides:`, on an archived repository
+		// and for a slug listed twice, for the reasons review_bypass_teams
+		// is.
+		ReviewBypassApps []string `yaml:"review_bypass_apps,omitempty"`
 		// ChecksWaived suspends the profile's required status checks for
 		// this repo, and its value is the reason.
 		//
@@ -676,6 +692,14 @@ type (
 		// stale bypass does not announce itself, it refuses one release
 		// act.
 		BypassApps []string `yaml:"bypass_apps"`
+		// BypassAppsPullRequest are the slugs of Apps that bypass through a
+		// pull request only: bypass mode `pull_request`, where BypassApps
+		// render `always`. It is set by ReviewGate from `review_bypass_apps`
+		// and by nothing else: it has no YAML key, so a hand-written ruleset
+		// cannot carry it and every ruleset already in use renders as it
+		// did. Resolved to ids like BypassApps; rendered after them and
+		// before BypassTeams.
+		BypassAppsPullRequest []string `yaml:"-"`
 		// BypassOrgAdmins lets organization admins merge without the
 		// review. Rulesets, unlike classic protection, do NOT exempt
 		// admins implicitly: moving bar's approval gate into a ruleset
@@ -898,6 +922,10 @@ type (
 		// Repo.ReviewBypassTeams; the row wins. Only meaningful with
 		// `review: required`, and refused on a preset that says otherwise.
 		ReviewBypassTeams *[]string `yaml:"review_bypass_teams,omitempty"`
+		// ReviewBypassApps is the preset's value for
+		// Repo.ReviewBypassApps; the row wins. Only meaningful with
+		// `review: required`, and refused on a preset that says otherwise.
+		ReviewBypassApps *[]string `yaml:"review_bypass_apps,omitempty"`
 	}
 
 	// ActionsSettings is the repo's GitHub Actions policy.
@@ -1455,6 +1483,17 @@ func validatePreset(name string, p *RepoSettings) error {
 		}
 	}
 
+	if p.ReviewBypassApps != nil && len(*p.ReviewBypassApps) > 0 && (p.Review == nil || *p.Review != ReviewRequired) {
+		return fmt.Errorf("preset %q: review_bypass_apps needs `review: %s` — they bypass that gate,"+
+			" and without one there is nothing to bypass", name, ReviewRequired)
+	}
+
+	if p.ReviewBypassApps != nil {
+		if err := validateReviewBypassApps(*p.ReviewBypassApps); err != nil {
+			return fmt.Errorf("preset %q: %w", name, err)
+		}
+	}
+
 	if p.ReviewDismissStale != nil && *p.ReviewDismissStale && (p.Review == nil || *p.Review != ReviewRequired) {
 		return fmt.Errorf("preset %q: review_dismiss_stale needs `review: %s` — it configures that gate,"+
 			" and without one there is nothing to dismiss reviews on", name, ReviewRequired)
@@ -1826,6 +1865,11 @@ func (c *Config) validateRepos(login string, org *Org) error {
 				" write it next to `review:`", login, name)
 		}
 
+		if repo.Overrides != nil && repo.Overrides.ReviewBypassApps != nil {
+			return fmt.Errorf("org %q repo %q: review_bypass_apps belongs on the repository row, not in overrides —"+
+				" write it next to `review:`", login, name)
+		}
+
 		// Same reasoning as `review`: a row field, never an override.
 		if repo.Overrides != nil && repo.Overrides.ReviewDismissStale != nil {
 			return fmt.Errorf("org %q repo %q: review_dismiss_stale belongs on the repository row, not in overrides —"+
@@ -1922,6 +1966,11 @@ func (c *Config) validateRepos(login string, org *Org) error {
 					" repository is read-only and takes no pull requests. Delete the field, or unarchive", login, name)
 			}
 
+			if repo.ReviewBypassApps != nil {
+				return fmt.Errorf("org %q repo %q: archived, so review_bypass_apps does nothing — an archived"+
+					" repository is read-only and takes no pull requests. Delete the field, or unarchive", login, name)
+			}
+
 			if repo.ImmutableReleases != nil {
 				return fmt.Errorf("org %q repo %q: archived, so immutable_releases does nothing — GitHub does not"+
 					" write the setting of an archived repository. Delete the field, or unarchive", login, name)
@@ -2011,6 +2060,18 @@ func (c *Config) validateReview(login, name string, org *Org, repo *Repo, resolv
 		}
 	}
 
+	if resolved.Review != ReviewRequired && len(resolved.ReviewBypassApps) > 0 {
+		return fmt.Errorf("org %q repo %q: review_bypass_apps %v but review is %q —"+
+			" they bypass the `review: %s` gate; set review, or set review_bypass_apps: []",
+			login, name, resolved.ReviewBypassApps, resolved.Review, ReviewRequired)
+	}
+
+	// Whether an App is INSTALLED on the org is a live fact, resolved at
+	// deploy (InstalledApps.BypassAppIDs), as for every bypass_apps list.
+	if err := validateReviewBypassApps(resolved.ReviewBypassApps); err != nil {
+		return fmt.Errorf("org %q repo %q: %w", login, name, err)
+	}
+
 	if resolved.Review == "" {
 		return nil
 	}
@@ -2083,6 +2144,31 @@ func validateReviewBypassTeamSlugs(teams []string) error {
 		}
 
 		seen[team] = true
+	}
+
+	return nil
+}
+
+// validateReviewBypassApps refuses a bypass App list that is not a list of
+// distinct, well-formed App slugs, with the id spelling `bypass_apps`
+// refuses. Whether the App is installed on the org is answered at deploy,
+// where the answer is authoritative (see refuseAppIDSpellings).
+func validateReviewBypassApps(apps []string) error {
+	seen := make(map[string]bool, len(apps))
+
+	for _, app := range apps {
+		if err := refuseAppIDSpelling(app); err != nil {
+			return fmt.Errorf("review_bypass_apps: %w", err)
+		}
+
+		switch {
+		case !slugPattern.MatchString(app):
+			return fmt.Errorf("review_bypass_apps: %q is not an App slug", app)
+		case seen[app]:
+			return fmt.Errorf("review_bypass_apps: %q is listed twice", app)
+		}
+
+		seen[app] = true
 	}
 
 	return nil

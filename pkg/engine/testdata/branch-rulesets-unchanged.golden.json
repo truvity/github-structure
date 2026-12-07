@@ -1,0 +1,211 @@
+{
+  "ruleset-gate-bare-pr-approval": {
+    "bypassActors": [
+      {
+        "actorId": 0,
+        "actorType": "OrganizationAdmin",
+        "bypassMode": "always"
+      }
+    ],
+    "conditions": {
+      "refName": {
+        "excludes": [],
+        "includes": [
+          "~DEFAULT_BRANCH"
+        ]
+      }
+    },
+    "enforcement": "active",
+    "name": "pr-approval",
+    "repository": "gate-bare",
+    "rules": {
+      "pullRequest": {
+        "requiredApprovingReviewCount": 1
+      }
+    },
+    "target": "branch"
+  },
+  "ruleset-gate-dismiss-and-team-pr-approval": {
+    "bypassActors": [
+      {
+        "actorId": 0,
+        "actorType": "OrganizationAdmin",
+        "bypassMode": "always"
+      },
+      {
+        "actorId": 4242,
+        "actorType": "Team",
+        "bypassMode": "pull_request"
+      }
+    ],
+    "conditions": {
+      "refName": {
+        "excludes": [],
+        "includes": [
+          "~DEFAULT_BRANCH"
+        ]
+      }
+    },
+    "enforcement": "active",
+    "name": "pr-approval",
+    "repository": "gate-dismiss-and-team",
+    "rules": {
+      "pullRequest": {
+        "dismissStaleReviewsOnPush": true,
+        "requiredApprovingReviewCount": 1
+      }
+    },
+    "target": "branch"
+  },
+  "ruleset-gate-no-classic-rule-pr-approval": {
+    "bypassActors": [
+      {
+        "actorId": 0,
+        "actorType": "OrganizationAdmin",
+        "bypassMode": "always"
+      }
+    ],
+    "conditions": {
+      "refName": {
+        "excludes": [],
+        "includes": [
+          "~DEFAULT_BRANCH"
+        ]
+      }
+    },
+    "enforcement": "active",
+    "name": "pr-approval",
+    "repository": "gate-no-classic-rule",
+    "rules": {
+      "pullRequest": {
+        "requiredApprovingReviewCount": 1
+      },
+      "requiredStatusChecks": {
+        "requiredChecks": [
+          {
+            "context": "check"
+          },
+          {
+            "context": "integration"
+          }
+        ]
+      }
+    },
+    "target": "branch"
+  },
+  "ruleset-rows-master-check": {
+    "bypassActors": [
+      {
+        "actorId": 0,
+        "actorType": "OrganizationAdmin",
+        "bypassMode": "always"
+      },
+      {
+        "actorId": 77,
+        "actorType": "Integration",
+        "bypassMode": "always"
+      },
+      {
+        "actorId": 4242,
+        "actorType": "Team",
+        "bypassMode": "pull_request"
+      }
+    ],
+    "conditions": {
+      "refName": {
+        "excludes": [],
+        "includes": [
+          "~DEFAULT_BRANCH"
+        ]
+      }
+    },
+    "enforcement": "active",
+    "name": "master-check",
+    "repository": "rows",
+    "rules": {
+      "pullRequest": {
+        "requiredApprovingReviewCount": 1
+      },
+      "requiredStatusChecks": {
+        "requiredChecks": [
+          {
+            "context": "check"
+          }
+        ]
+      }
+    },
+    "target": "branch"
+  },
+  "ruleset-rows-master-update": {
+    "bypassActors": [
+      {
+        "actorId": 0,
+        "actorType": "OrganizationAdmin",
+        "bypassMode": "always"
+      },
+      {
+        "actorId": 77,
+        "actorType": "Integration",
+        "bypassMode": "always"
+      },
+      {
+        "actorId": 4242,
+        "actorType": "Team",
+        "bypassMode": "pull_request"
+      },
+      {
+        "actorId": 4242,
+        "actorType": "Team",
+        "bypassMode": "pull_request"
+      }
+    ],
+    "conditions": {
+      "refName": {
+        "excludes": [],
+        "includes": [
+          "~DEFAULT_BRANCH"
+        ]
+      }
+    },
+    "enforcement": "active",
+    "name": "master-update",
+    "repository": "rows",
+    "rules": {
+      "update": true
+    },
+    "target": "branch"
+  },
+  "ruleset-rows-owner-approval": {
+    "bypassActors": [
+      {
+        "actorId": 77,
+        "actorType": "Integration",
+        "bypassMode": "always"
+      },
+      {
+        "actorId": 88,
+        "actorType": "Integration",
+        "bypassMode": "always"
+      }
+    ],
+    "conditions": {
+      "refName": {
+        "excludes": [],
+        "includes": [
+          "~DEFAULT_BRANCH"
+        ]
+      }
+    },
+    "enforcement": "active",
+    "name": "owner-approval",
+    "repository": "rows",
+    "rules": {
+      "pullRequest": {
+        "dismissStaleReviewsOnPush": true,
+        "requireCodeOwnerReview": true,
+        "requiredApprovingReviewCount": 1
+      }
+    },
+    "target": "branch"
+  }
+}

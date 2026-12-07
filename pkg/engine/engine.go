@@ -134,7 +134,7 @@ func DeployWithResult(c *pulumi.Context, logger *slog.Logger, org string, reg *r
 		return Result{}, err
 	}
 
-	live, err := readLiveState(c.Context(), client, org, orgCfg)
+	live, err := readLiveState(c.Context(), client, org, reg, orgCfg)
 	if err != nil {
 		return Result{}, fmt.Errorf("read live state: %w", err)
 	}
@@ -1352,7 +1352,15 @@ func deployBranchRulesets(
 			return fmt.Errorf("branch ruleset %s: %w", rs.Name, err)
 		}
 
-		actors := make(github.RepositoryRulesetBypassActorArray, 0, len(rs.BypassTeams)+len(appIDs)+1)
+		// The Apps that bypass through a pull request only (the review
+		// gate's review_bypass_apps) resolve the same way, and fail the
+		// same way for a name with no installation.
+		prAppIDs, err := installed.BypassAppIDs(rs.BypassAppsPullRequest)
+		if err != nil {
+			return fmt.Errorf("branch ruleset %s: %w", rs.Name, err)
+		}
+
+		actors := make(github.RepositoryRulesetBypassActorArray, 0, len(rs.BypassTeams)+len(appIDs)+len(prAppIDs)+1)
 
 		// OrganizationAdmin: GitHub's REST API IGNORES actor_id on write
 		// for this actor type and returns 0 on read — so 0 is the only
@@ -1372,6 +1380,19 @@ func deployBranchRulesets(
 				ActorId:    pulumi.Int(id),
 				ActorType:  pulumi.String("Integration"),
 				BypassMode: pulumi.String("always"),
+			})
+		}
+
+		// An App of the review gate bypasses through a pull request only,
+		// like a team (see BranchRuleset.BypassAppsPullRequest): it merges
+		// past the approval and a direct push stays refused. `always` is
+		// for the Apps of bypass_apps, whose direct commits (a promotion
+		// App's) depend on it.
+		for _, id := range prAppIDs {
+			actors = append(actors, github.RepositoryRulesetBypassActorArgs{
+				ActorId:    pulumi.Int(id),
+				ActorType:  pulumi.String("Integration"),
+				BypassMode: pulumi.String("pull_request"),
 			})
 		}
 
@@ -1540,9 +1561,15 @@ func deployBranchRulesets(
 // One approval, from a human OR from an App with pull_requests: write.
 // GitHub counts an App's review towards reviewDecision — measured on a
 // live pull request on 2026-09-17, with a token narrowed to that one
-// permission — which is why no App needs a bypass actor here any more:
-// automation that used to step over the gate now satisfies it, and the
+// permission — which is why an App no longer NEEDS a bypass actor here:
+// automation that used to step over the gate can satisfy it, and the
 // approval is a review anyone can read rather than an exemption.
+//
+// An App that must still merge past the gate (a release bot that merges
+// its own pull request, where an App's own review does not count as the
+// second pair of eyes) is named in the row's `review_bypass_apps`. It
+// rides the gate as an Integration actor in bypass mode `pull_request`,
+// never `always`: it merges a pull request and cannot push the branch.
 //
 // The ruleset carries the repo's required checks only where there is no
 // classic rule to carry them (protection.enabled: false). Exactly one
@@ -1563,7 +1590,8 @@ func deployReviewGate(
 	}
 
 	// teams: the gate's bypass teams (review_bypass_teams) are resolved to
-	// their ids like any ruleset's.
+	// their ids like any ruleset's; installed does the same for its bypass
+	// Apps (review_bypass_apps).
 	return deployBranchRulesets(c, name, installed, []*registry.BranchRuleset{gate}, teams, provider)
 }
 

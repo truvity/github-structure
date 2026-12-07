@@ -552,6 +552,162 @@ func TestResolvedStateOmitsBypassTeamsWhereNoneAreNamed(t *testing.T) {
 	assert.NotContains(t, string(out), "ReviewBypassTeams", "an estate that names none dumps the state it always dumped")
 }
 
+// ── review_bypass_apps ─────────────────────────────────────────────────
+
+func TestReviewBypassAppsRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		repo string
+		want string
+	}{
+		"without review: required": {
+			"        review_bypass_apps: [ci-bot]\n",
+			`review_bypass_apps [ci-bot] but review is "none"`,
+		},
+		"beside review: none": {
+			"        review: none\n        review_bypass_apps: [ci-bot]\n",
+			`review_bypass_apps [ci-bot] but review is "none"`,
+		},
+		"an App listed twice": {
+			"        review: required\n        review_bypass_apps: [ci-bot, ci-bot]\n",
+			`review_bypass_apps: "ci-bot" is listed twice`,
+		},
+		"a name that is no slug": {
+			"        review: required\n        review_bypass_apps: [\"not a slug\"]\n",
+			`review_bypass_apps: "not a slug" is not an App slug`,
+		},
+		"a database id, which bypass_apps refuses too": {
+			"        review: required\n        review_bypass_apps: [\"4597170\"]\n",
+			`looks like a GitHub App database id`,
+		},
+		"in overrides": {
+			"        review: required\n        reason: r\n        overrides:\n          review_bypass_apps: [ci-bot]\n",
+			`review_bypass_apps belongs on the repository row, not in overrides`,
+		},
+		"on an archived row": {
+			"        archived: true\n        review_bypass_apps: [ci-bot]\n",
+			`archived, so review_bypass_apps does nothing`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := load(t, gateRegistry("", row("a", tc.repo)))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestReviewBypassAppsOnARow(t *testing.T) {
+	rows := row("a", "        review: required\n        review_bypass_apps: [ci-bot, other-bot]\n") +
+		row("b", "        review: required\n")
+
+	cfg, err := load(t, gateRegistry("", rows))
+	require.NoError(t, err)
+
+	a, _ := cfg.ResolveRepo("acme", "a")
+	assert.Equal(t, []string{"ci-bot", "other-bot"}, a.ReviewBypassApps)
+
+	gate := registry.ReviewGate(a)
+	require.NotNil(t, gate)
+	assert.Equal(t, []string{"ci-bot", "other-bot"}, gate.BypassAppsPullRequest, "the gate carries them in the pull_request list")
+	assert.Empty(t, gate.BypassApps, "never in bypass_apps, whose mode is always")
+
+	b, _ := cfg.ResolveRepo("acme", "b")
+	assert.Empty(t, b.ReviewBypassApps)
+	assert.Nil(t, registry.ReviewGate(b).BypassAppsPullRequest)
+}
+
+func TestReviewBypassAppsOnAPreset(t *testing.T) {
+	preset := `
+  reviewed:
+    review: required
+    review_bypass_apps: [ci-bot]
+    protection: {enabled: true, required_checks: [check]}
+`
+	body := withPresets(gateRegistry("", row("inherits", "")+row("opts-out", "")+row("own", "")), preset)
+	body = strings.Replace(body, "      inherits:\n        preset: private\n", "      inherits:\n        preset: reviewed\n", 1)
+	body = strings.Replace(body, "      opts-out:\n        preset: private\n", "      opts-out:\n        preset: reviewed\n        review_bypass_apps: []\n", 1)
+	body = strings.Replace(body, "      own:\n        preset: private\n", "      own:\n        preset: reviewed\n        review_bypass_apps: [other-bot]\n", 1)
+
+	cfg, err := load(t, body)
+	require.NoError(t, err)
+
+	inherits, _ := cfg.ResolveRepo("acme", "inherits")
+	assert.Equal(t, []string{"ci-bot"}, inherits.ReviewBypassApps, "silence inherits the preset's")
+
+	optsOut, _ := cfg.ResolveRepo("acme", "opts-out")
+	assert.Empty(t, optsOut.ReviewBypassApps, "an explicit empty list opts out, deliberately")
+	assert.Nil(t, registry.ReviewGate(optsOut).BypassAppsPullRequest)
+
+	own, _ := cfg.ResolveRepo("acme", "own")
+	assert.Equal(t, []string{"other-bot"}, own.ReviewBypassApps, "the row wins")
+}
+
+func TestReviewBypassAppsOnAPresetRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		preset string
+		want   string
+	}{
+		"without review: required": {`
+  reviewed:
+    review: none
+    review_bypass_apps: [ci-bot]
+`, `preset "reviewed": review_bypass_apps needs`},
+		"with no review at all": {`
+  reviewed:
+    review_bypass_apps: [ci-bot]
+`, `preset "reviewed": review_bypass_apps needs`},
+		"an App listed twice": {`
+  reviewed:
+    review: required
+    review_bypass_apps: [ci-bot, ci-bot]
+`, `preset "reviewed": review_bypass_apps: "ci-bot" is listed twice`},
+		"a name that is no slug": {`
+  reviewed:
+    review: required
+    review_bypass_apps: ["not a slug"]
+`, `preset "reviewed": review_bypass_apps: "not a slug" is not an App slug`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := load(t, withPresets(gateRegistry("", row("a", "")), tc.preset))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestReviewGateCarriesTheBypassAppsWithoutAliasing(t *testing.T) {
+	r := registry.Resolved{Review: registry.ReviewRequired, ReviewBypassApps: []string{"ci-bot"}}
+
+	gate := registry.ReviewGate(r)
+	require.NotNil(t, gate)
+
+	gate.BypassAppsPullRequest[0] = "changed"
+
+	assert.Equal(t, []string{"ci-bot"}, r.ReviewBypassApps, "the gate is a copy; resolving must not be writable through it")
+}
+
+func TestReviewBypassAppsHasNoYAMLKeyOnARuleset(t *testing.T) {
+	// BypassAppsPullRequest is the gate's own list; a hand-written ruleset
+	// cannot set it, so every ruleset already in use renders as it did.
+	rows := "        branch_rulesets:\n          - name: x\n            pattern: ~DEFAULT_BRANCH\n" +
+		"            required_approvals: 1\n            bypass_org_admins: true\n            bypass_apps_pull_request: [ci-bot]\n"
+
+	_, err := load(t, gateRegistry("", row("a", rows)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bypass_apps_pull_request")
+}
+
+func TestResolvedStateOmitsBypassAppsWhereNoneAreNamed(t *testing.T) {
+	cfg, err := load(t, gateRegistry("", row("a", "        review: required\n")))
+	require.NoError(t, err)
+
+	got, _ := cfg.ResolveRepo("acme", "a")
+
+	out, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "ReviewBypassApps", "an estate that names none dumps the state it always dumped")
+}
+
 func TestGateShapeNamesAreFixed(t *testing.T) {
 	assert.Equal(t, []string{"config-repo", "gitops", "product"}, registry.GateShapeNames())
 }

@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## Unreleased
+
+### Added
+
+- **A row's `review_bypass_apps: [app]` (also on a preset) lets Apps merge past the `review: required` gate without being org admins.** It is `review_bypass_teams` for Apps (ticket D-2337: a release bot merges a reviewed-gate pull request). The Apps ride the `pr-approval` ruleset as Integration actors in bypass mode `pull_request`, **not `always`**: the App merges a pull request and a direct push stays refused for it, and the org-admin bypass stays. A branch ruleset's `bypass_apps` keep rendering `always` (a promotion App's direct commits depend on it); the gate's Apps are a separate list on the ruleset (`BypassAppsPullRequest`, no YAML key), rendered after the `always` Apps and before the teams. The values are App slugs, resolved against the org's installed Apps at deploy like `bypass_apps` (an all-digits name is refused at load, an App with no installation stops the deploy naming it); naming one makes the engine read the installations, which `bypass_apps` already needs. The row wins over the preset, `[]` opts out; it is refused without `review: required`, in `overrides:`, listed twice, and on an archived row. `github-drift` compares the gate's Apps with the live actors. **Adoption:** nothing to change; a row that says nothing renders the gate as before, which a golden test of the existing rulesets proves.
+
 ## v0.39.0
 
 ### Added

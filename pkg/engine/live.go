@@ -87,6 +87,7 @@ func readLiveState(
 	ctx context.Context,
 	client *app.Client,
 	org string,
+	reg *registry.Config,
 	orgCfg *registry.Org,
 ) (*liveState, error) {
 	state := &liveState{
@@ -109,7 +110,7 @@ func readLiveState(
 		return nil, err
 	}
 
-	if err := state.readInstalledApps(ctx, client, org, orgCfg); err != nil {
+	if err := state.readInstalledApps(ctx, client, org, reg, orgCfg); err != nil {
 		return nil, err
 	}
 
@@ -397,8 +398,8 @@ func (s *liveState) readGrants(ctx context.Context, client *app.Client, org stri
 // whose rulesets name no bypass App has no other reason to grant — and a
 // permission demanded for a fact nobody asked for is a permission that
 // gets granted rather than questioned.
-func (s *liveState) readInstalledApps(ctx context.Context, client *app.Client, org string, orgCfg *registry.Org) error {
-	if !namesBypassApps(orgCfg) {
+func (s *liveState) readInstalledApps(ctx context.Context, client *app.Client, org string, reg *registry.Config, orgCfg *registry.Org) error {
+	if !namesBypassApps(orgCfg) && !namesReviewBypassApps(reg, orgCfg) {
 		return nil
 	}
 
@@ -426,6 +427,26 @@ func namesBypassApps(orgCfg *registry.Org) bool {
 			if len(rs.BypassApps) > 0 {
 				return true
 			}
+		}
+	}
+
+	return false
+}
+
+// namesReviewBypassApps reports whether any unarchived repository of the
+// org resolves to a `review: required` gate with bypass Apps
+// (review_bypass_apps). No ruleset ROW names them, so namesBypassApps does
+// not see them: the gate is rendered from the resolved value, and so is
+// this answer.
+func namesReviewBypassApps(reg *registry.Config, orgCfg *registry.Org) bool {
+	if reg == nil {
+		return false
+	}
+
+	for _, repo := range orgCfg.Repos {
+		resolved := reg.Resolve(repo)
+		if !resolved.Archived && resolved.Review == registry.ReviewRequired && len(resolved.ReviewBypassApps) > 0 {
+			return true
 		}
 	}
 
