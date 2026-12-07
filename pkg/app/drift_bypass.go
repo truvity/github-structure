@@ -215,7 +215,16 @@ func checkRulesetActors(
 			return nil, fmt.Errorf("repo %s branch ruleset %s: %w", name, rs.Name, err)
 		}
 
-		wantActors[rs.Name] = declaredBranchActors(ctx, org, rs, appIDs, teamIDs)
+		// The review gate's Apps (review_bypass_apps) bypass in another
+		// mode, which GitHub reports per actor but the comparison below
+		// does not read: the set of Type:id is what is compared, so they
+		// join the Apps here.
+		prAppIDs, err := installed.BypassAppIDs(rs.BypassAppsPullRequest)
+		if err != nil {
+			return nil, fmt.Errorf("repo %s branch ruleset %s: %w", name, rs.Name, err)
+		}
+
+		wantActors[rs.Name] = declaredBranchActors(ctx, org, rs, append(appIDs, prAppIDs...), teamIDs)
 
 		// A code-owner gate is compared even at zero approvals
 		// (require_pull_request): the owner approval is what it enforces.

@@ -80,6 +80,12 @@ orgs:
                                   # request (bypass mode pull_request). Also
                                   # allowed on a profile; the row wins, []
                                   # opts out. Refused without review: required.
+        review_bypass_apps: [<app>]  # optional; App slugs that merge past
+                                  # the review: required gate through a pull
+                                  # request (bypass mode pull_request, not
+                                  # always). Also allowed on a profile; the
+                                  # row wins, [] opts out. Refused without
+                                  # review: required.
         review_dismiss_stale: true  # optional; the review: required gate
                                   # dismisses an approval when commits are
                                   # pushed. Also allowed on a profile; the
@@ -661,7 +667,9 @@ One approving review counts whether it comes from a person or from a
 GitHub App: GitHub folds an App's review into `reviewDecision` the same
 way. That is why `required` needs no `bypass_apps` — automation that
 used to step OVER the gate now satisfies it, and the approval is a
-review anyone can read instead of an exemption nobody sees.
+review anyone can read instead of an exemption nobody sees. An App that
+must still merge its own pull request past the gate is named in
+`review_bypass_apps`, which bypasses through a pull request only.
 
 `required` is a ruleset rather than classic protection for one reason:
 only a ruleset carries the organization-admin bypass. Classic protection
@@ -723,6 +731,27 @@ Sharp edges, all enforced by the loader:
   an archived repository is a load error; `github-drift` compares the
   actors as for any ruleset. The `product` gate shape sets it from
   `gates.release_team`.
+- `review_bypass_apps: [app]` (row, or profile with the row winning; `[]`
+  opts a row out of a profile's) is `review_bypass_teams` for Apps: the
+  named Apps may merge a pull request past the `review: required` gate
+  without being organization admins, for an automation (a release bot)
+  that merges its own reviewed-gate pull requests. The Apps ride the
+  `pr-approval` ruleset as Integration actors in bypass mode
+  `pull_request`, **not `always`**: the App's bypass is the merge of a pull
+  request anyone can read, and a direct push to the branch stays refused
+  for it. This differs from a branch ruleset's `bypass_apps`, which stay
+  `always` (a promotion App's direct commits depend on it) and are
+  unchanged. Actors render in the order organization admins, `bypass_apps`
+  (`always`), `review_bypass_apps` (`pull_request`), teams. The values are
+  App **slugs**, resolved against the Apps INSTALLED on the organization at
+  deploy exactly as `bypass_apps` are: an all-digits name is a load error,
+  and a name with no live installation stops the deploy, naming the App.
+  Naming one makes the engine read the installations (the
+  `organization_administration: read` permission `bypass_apps` asks for).
+  An App listed twice, a value without `review: required`, in `overrides:`
+  or on an archived repository is a load error; `github-drift` compares the
+  actors as for any ruleset. A row that says nothing renders the gate as it
+  always did.
 - `review_dismiss_stale: true` (row, or profile with the row winning)
   adds `dismiss_stale_reviews_on_push` to the rendered ruleset: pushing
   new commits to a pull request dismisses its approvals. Unset renders

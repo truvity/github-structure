@@ -55,6 +55,12 @@ type (
 		// unchanged.
 		ReviewBypassTeams []string `json:",omitempty"`
 
+		// ReviewBypassApps are the App slugs that may merge past the
+		// `review: required` gate through a pull request: the repo row's
+		// list, else its preset's, else none. Omitted from JSON when empty,
+		// like ReviewBypassTeams.
+		ReviewBypassApps []string `json:",omitempty"`
+
 		Actions    ResolvedActions
 		Protection ResolvedProtection
 
@@ -137,6 +143,7 @@ func (c *Config) Resolve(repo *Repo) Resolved {
 		Review:              reviewOf(repo, preset),
 		ReviewDismissStale:  reviewDismissStaleOf(repo, preset),
 		ReviewBypassTeams:   reviewBypassTeamsOf(repo, preset),
+		ReviewBypassApps:    reviewBypassAppsOf(repo, preset),
 	}
 
 	if merged.Actions != nil {
@@ -212,6 +219,26 @@ func reviewBypassTeamsOf(repo *Repo, preset *RepoSettings) []string {
 	}
 
 	return slices.Clone(teams)
+}
+
+// reviewBypassAppsOf is the bypass App list a repo row resolves to, by the
+// rule reviewBypassTeamsOf applies to teams: its own (an explicit empty
+// list included, which opts out of the preset's), or its preset's, or none.
+func reviewBypassAppsOf(repo *Repo, preset *RepoSettings) []string {
+	var apps []string
+
+	switch {
+	case repo.ReviewBypassApps != nil:
+		apps = repo.ReviewBypassApps
+	case preset != nil && preset.ReviewBypassApps != nil:
+		apps = *preset.ReviewBypassApps
+	}
+
+	if len(apps) == 0 {
+		return nil
+	}
+
+	return slices.Clone(apps)
 }
 
 // reviewOf is the review gate a repo row resolves to: its own value, or
@@ -552,6 +579,12 @@ func ReviewGate(r Resolved) *BranchRuleset {
 		// BypassTeams), so a standing function merges a reviewed
 		// repository's pull request without being an organization admin.
 		BypassTeams: slices.Clone(r.ReviewBypassTeams),
+
+		// Apps bypass through a pull request only too (BranchRuleset.
+		// BypassAppsPullRequest), NOT in the `always` mode of bypass_apps:
+		// a release bot merges a reviewed repository's pull request, and
+		// a direct push stays refused for it.
+		BypassAppsPullRequest: slices.Clone(r.ReviewBypassApps),
 	}
 
 	// Where classic protection is off, the ruleset is the only thing
