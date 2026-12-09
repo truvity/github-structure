@@ -13,6 +13,6 @@ permissions:
 
 jobs:
   govulncheck:
-    uses: truvity/ci-workflows/.github/workflows/check.yaml@0120ed21cfb2f6dadbdb30df972a72d6a78ec578 # v7.3.1
+    uses: truvity/ci-workflows/.github/workflows/check.yaml@97b37fb8677c2c7c12303dc5edd9597290e45556 # v7.5.0
     with:
       recipes: '["vuln"]'
