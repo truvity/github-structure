@@ -214,3 +214,20 @@ func TestEnvironmentNamesMatchTheStateRename(t *testing.T) {
 
 	assert.Equal(t, want, declared)
 }
+
+// A RepositoryEnvironment has one schema default that is not false or zero:
+// can_admins_bypass is true. The provider fills it at apply when the program
+// is silent, and a saved plan then refuses the create (INF-2412, the same
+// trap as a new repository's merge-message inputs). It is declared, and
+// ignored afterwards so an environment that exists keeps what it holds.
+func TestDeployEnvironmentsDeclaresCanAdminsBypass(t *testing.T) {
+	m := runEnvironments(t, envRow(), emptyEnvLive())
+
+	for _, name := range []string{"environment-widget-dev", "environment-widget-stage", "environment-widget-prod"} {
+		in := m.inputs[name]
+		require.NotNil(t, in, name)
+		assert.True(t, in["canAdminsBypass"].BoolValue(), name)
+	}
+
+	assert.Equal(t, []string{"canAdminsBypass"}, environmentIgnoredFields)
+}

@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## v0.40.1
+
+### Fixed
+
+- **A saved plan can now create a new repository.** `pulumi up --plan` refused to create `truvity/quota` on 2026-12-10 with `properties changed: =+__defaults[...]`: the provider fills `mergeCommitTitle`, `mergeCommitMessage`, `squashMergeCommitTitle` and `squashMergeCommitMessage` with schema defaults when it creates a repository, and the plan the preview saved had not recorded them (INF-2412). The engine now declares the four at the values GitHub gives a new repository (`MERGE_MESSAGE`, `PR_TITLE`, `COMMIT_OR_PR_TITLE`, `COMMIT_MESSAGES`) and ignores them once the repository exists, so no existing repository plans a diff, whatever it holds. A deployment environment got the same treatment for `canAdminsBypass` (declared `true`, then ignored), the one other input a create filled with a non-falsy default. **Adoption:** nothing to change; an estate that only imports sees no diff.
+
 ## v0.40.0
 
 ### Added

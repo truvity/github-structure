@@ -72,7 +72,45 @@ const (
 	// default branch is" — what a rendered review gate targets, so a
 	// repository that renames master does not lose its gate.
 	defaultBranchRef = "~DEFAULT_BRANCH"
+
+	// The values the provider fills for the four merge-message inputs of a
+	// repository (terraform-provider-github's schema Defaults, which
+	// pulumi-github 6.15.0 wraps), which are also what GitHub holds for a
+	// new repository. repoArgs declares them so a create has none left to
+	// default; see repoCommitMessageDefaults.
+	defaultMergeCommitTitle         = "MERGE_MESSAGE"
+	defaultMergeCommitMessage       = "PR_TITLE"
+	defaultSquashMergeCommitTitle   = "COMMIT_OR_PR_TITLE"
+	defaultSquashMergeCommitMessage = "COMMIT_MESSAGES"
 )
+
+// repoCommitMessageDefaults names the four repository inputs the provider
+// fills with a schema default when a repository is CREATED and the program
+// does not set them. They are declared in repoArgs and ignored after the
+// create (repoIgnoredFields). Property names, as IgnoreChanges takes them.
+//
+// Why: a saved plan (`pulumi preview --save-plan`, then `pulumi up --plan`)
+// records the inputs of the preview. At apply the provider's Check adds
+// the defaults and lists them under `__defaults`, which the plan never
+// recorded, so `up --plan` refused to create the repository `quota`
+// (2026-12-10, nexus github stack, github-structure v0.40.0):
+//
+//	violates plan: properties changed: =+__defaults[{[{mergeCommitMessage}
+//	{mergeCommitTitle} {squashMergeCommitMessage} {squashMergeCommitTitle}]}]
+//
+// Tracked in Linear INF-2412 (the create path against a saved plan). An
+// imported repository never hit it: import records the live values.
+var repoCommitMessageDefaults = []string{
+	"mergeCommitTitle",
+	"mergeCommitMessage",
+	"squashMergeCommitTitle",
+	"squashMergeCommitMessage",
+}
+
+// environmentIgnoredFields is the one RepositoryEnvironment input with a
+// non-falsy schema default (canAdminsBypass, true) that the engine did not
+// declare; see deployEnvironments.
+var environmentIgnoredFields = []string{"canAdminsBypass"}
 
 // Deploy provisions one organization's structure. The stack name IS the
 // org login, so a second org is a new stack file plus a
@@ -622,6 +660,17 @@ func repoIgnoredFields(r registry.Resolved) []string {
 	// autoInit only ever matters at creation.
 	ignore := []string{fieldAutoInit}
 
+	// The four merge-message inputs are declared by repoArgs so that a
+	// CREATE leaves nothing to the provider's schema defaults (see
+	// repoCommitMessageDefaults, INF-2412). They are ignored afterwards:
+	// a live repository may hold other values (a squash title set by hand
+	// in the settings page, or whatever GitHub reads back while a merge
+	// method is off), and declaring the defaults must not turn that into a
+	// planned write or a diff on any repository that already exists. For a
+	// CREATE there is no old input, so IgnoreChanges does not apply and the
+	// declared values are what the repository gets.
+	ignore = append(ignore, repoCommitMessageDefaults...)
+
 	// On a PRIVATE repository, forking is the ORGANIZATION's setting
 	// (`members_can_fork_private_repositories`), not the repository's.
 	// GitHub answers a PATCH carrying `allow_forking` with
@@ -736,6 +785,14 @@ func repoArgs(name string, r registry.Resolved) *github.RepositoryArgs {
 		AllowRebaseMerge:    pulumi.Bool(r.AllowRebaseMerge),
 		AllowUpdateBranch:   pulumi.Bool(r.AllowUpdateBranch),
 		DeleteBranchOnMerge: pulumi.Bool(r.DeleteBranchOnMerge),
+
+		// Declared, not left to the provider: see repoCommitMessageDefaults.
+		// Ignored after the create (repoIgnoredFields), so no repository
+		// that exists changes.
+		MergeCommitTitle:         pulumi.String(defaultMergeCommitTitle),
+		MergeCommitMessage:       pulumi.String(defaultMergeCommitMessage),
+		SquashMergeCommitTitle:   pulumi.String(defaultSquashMergeCommitTitle),
+		SquashMergeCommitMessage: pulumi.String(defaultSquashMergeCommitMessage),
 
 		Archived: pulumi.Bool(r.Archived),
 	}
@@ -890,6 +947,13 @@ func deployEnvironments(
 			Repository:        repo.Name,
 			Environment:       pulumi.String(envName),
 			PreventSelfReview: pulumi.Bool(env.PreventSelfReview),
+			// The provider's schema default is true, and it fills it at
+			// apply when the program says nothing: the same trap as the
+			// repository's merge-message inputs (repoCommitMessageDefaults,
+			// INF-2412), so a saved plan could not create an environment.
+			// true is also what GitHub gives a new environment. Ignored
+			// below, so an environment that exists keeps what it holds.
+			CanAdminsBypass: pulumi.Bool(true),
 		}
 
 		if env.HasBranchPolicy() {
@@ -918,7 +982,11 @@ func deployEnvironments(
 			}
 		}
 
-		opts := []pulumi.ResourceOption{pulumi.Provider(provider), pulumi.RetainOnDelete(true)}
+		opts := []pulumi.ResourceOption{
+			pulumi.Provider(provider),
+			pulumi.RetainOnDelete(true),
+			pulumi.IgnoreChanges(environmentIgnoredFields),
+		}
 
 		if live.environmentExists(repoName, envName) {
 			opts = append(opts, pulumi.Import(pulumi.ID(repoName+":"+envName)))
