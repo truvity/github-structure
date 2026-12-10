@@ -3,6 +3,7 @@ package engine
 import (
 	"testing"
 
+	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -154,4 +155,65 @@ func TestRepoArgsHomepage(t *testing.T) {
 
 	set := repoArgs("bar", registry.Resolved{Visibility: "public", Homepage: "https://example.com/"})
 	require.NotNil(t, set.HomepageUrl)
+}
+
+// A saved plan (`pulumi preview --save-plan`, then `pulumi up --plan`) cannot
+// create a repository whose merge-message inputs are left to the provider:
+// at apply the provider's Check fills four schema defaults and lists them
+// under `__defaults`, which the plan did not record. Reproduced creating
+// truvity/quota on 2026-12-10 (INF-2412). These tests pin both halves of the
+// fix: the four inputs are DECLARED (so a create has nothing to default) and
+// IGNORED (so no repository that exists gets a diff).
+//
+// The values are the terraform-provider-github schema Defaults that
+// pulumi-github 6.15.0 wraps, and what GitHub holds for a new repository.
+func TestRepoArgsDeclaresMergeMessageDefaults(t *testing.T) {
+	t.Parallel()
+
+	for _, visibility := range []string{"public", registry.VisibilityPrivate} {
+		args := repoArgs("quota", registry.Resolved{Visibility: visibility})
+
+		assert.Equal(t, pulumi.String("MERGE_MESSAGE"), args.MergeCommitTitle, visibility)
+		assert.Equal(t, pulumi.String("PR_TITLE"), args.MergeCommitMessage, visibility)
+		assert.Equal(t, pulumi.String("COMMIT_OR_PR_TITLE"), args.SquashMergeCommitTitle, visibility)
+		assert.Equal(t, pulumi.String("COMMIT_MESSAGES"), args.SquashMergeCommitMessage, visibility)
+	}
+}
+
+// Declared on a create, ignored afterwards: a live repository may hold a
+// squash title someone set by hand, and declaring the default must not turn
+// that into a diff. Every kind of row ignores all four, archived included.
+func TestRepoIgnoredFieldsCoverMergeMessageDefaults(t *testing.T) {
+	t.Parallel()
+
+	want := []string{
+		"mergeCommitTitle", "mergeCommitMessage",
+		"squashMergeCommitTitle", "squashMergeCommitMessage",
+	}
+
+	for name, repo := range map[string]registry.Resolved{
+		"public":           {Visibility: "public"},
+		"private":          {Visibility: registry.VisibilityPrivate},
+		"archived":         {Visibility: "public", Archived: true},
+		"archived private": {Visibility: registry.VisibilityPrivate, Archived: true},
+	} {
+		got := repoIgnoredFields(repo)
+
+		for _, field := range want {
+			assert.Contains(t, got, field, name)
+		}
+	}
+}
+
+// Every input the engine declares in repoArgs but a live repository may
+// hold differently must be in the ignore list, or the declaration is a
+// planned write on the estate. This is the whole set the 2026-12-10 fix
+// added to the args; a fifth would be caught here.
+func TestRepoArgsMergeMessageInputsAreIgnored(t *testing.T) {
+	t.Parallel()
+
+	assert.ElementsMatch(t, repoCommitMessageDefaults, []string{
+		"mergeCommitTitle", "mergeCommitMessage",
+		"squashMergeCommitTitle", "squashMergeCommitMessage",
+	})
 }

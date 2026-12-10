@@ -233,7 +233,16 @@ barely run. The source estate's log so far:
    404 seconds after the create returned). Both now take the
    repository resource's own output, so the edge exists.
 
-Expect a fourth. When an apply half-fails: check whether the resource
+4. A saved plan (`preview --save-plan`, `up --plan`) refused to create
+   `truvity/quota` (2026-12-10): the provider fills a create's schema
+   defaults at apply and lists them under `__defaults`, which the plan had
+   not recorded. The four merge-message inputs of a repository, and an
+   environment's `canAdminsBypass`, are now declared by the engine and
+   ignored once the resource exists (`repoCommitMessageDefaults`,
+   INF-2412). Any new resource type needs the same check: a schema default
+   that is not false, zero or empty must be declared.
+
+Expect a fifth. When an apply half-fails: check whether the resource
 exists live while erroring in state — that combination is a wedge, and
 it needs the declaration fixed, not a retry.
 
