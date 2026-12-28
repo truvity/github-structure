@@ -3,6 +3,8 @@ package engine
 import (
 	"testing"
 
+	"github.com/pulumi/pulumi-github/sdk/v6/go/github"
+	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -144,6 +146,49 @@ func TestRepoArgsKeepsAllowForkingWhenPublic(t *testing.T) {
 	// field stays declared and its drift stays visible.
 	assert.NotNil(t, args.AllowForking,
 		"public repositories keep allowForking managed")
+}
+
+func TestRepoIgnoredFieldsSecurityAndAnalysis(t *testing.T) {
+	t.Parallel()
+
+	on := true
+
+	unset := repoIgnoredFields(registry.Resolved{Visibility: "public"})
+	assert.Equal(t, []string{fieldAutoInit}, unset, "a row that states neither setting ignores nothing new")
+
+	got := repoIgnoredFields(registry.Resolved{Visibility: "public", SecretScanning: &on})
+	assert.Contains(t, got, "securityAndAnalysis.secretScanningPushProtection")
+	assert.Contains(t, got, "securityAndAnalysis.advancedSecurity")
+	assert.NotContains(t, got, "securityAndAnalysis.secretScanning", "a stated setting is managed")
+	assert.NotContains(t, got, "securityAndAnalysis")
+}
+
+func TestRepoArgsSecurityAndAnalysis(t *testing.T) {
+	t.Parallel()
+
+	on, off := true, false
+
+	unset := repoArgs("bar", registry.Resolved{Visibility: "public"})
+	assert.Nil(t, unset.SecurityAndAnalysis, "unset settings send no security_and_analysis property at all")
+
+	one := repoArgs("bar", registry.Resolved{Visibility: "public", SecretScanning: &on})
+	block, ok := one.SecurityAndAnalysis.(*github.RepositorySecurityAndAnalysisArgs)
+	require.True(t, ok)
+	assert.Equal(t, &github.RepositorySecurityAndAnalysisSecretScanningArgs{Status: pulumi.String("enabled")},
+		block.SecretScanning)
+	assert.Nil(t, block.SecretScanningPushProtection, "an unset setting is not declared")
+	assert.Nil(t, block.AdvancedSecurity, "never declared: GitHub refuses it on a public repository")
+
+	both := repoArgs("bar", registry.Resolved{
+		Visibility: "public", SecretScanning: &off, SecretScanningPushProtection: &off,
+	})
+	block, ok = both.SecurityAndAnalysis.(*github.RepositorySecurityAndAnalysisArgs)
+	require.True(t, ok)
+	assert.Equal(t, &github.RepositorySecurityAndAnalysisSecretScanningArgs{Status: pulumi.String("disabled")},
+		block.SecretScanning)
+	assert.Equal(t,
+		&github.RepositorySecurityAndAnalysisSecretScanningPushProtectionArgs{Status: pulumi.String("disabled")},
+		block.SecretScanningPushProtection)
 }
 
 func TestRepoArgsHomepage(t *testing.T) {

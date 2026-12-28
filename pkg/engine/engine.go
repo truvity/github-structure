@@ -675,6 +675,26 @@ func repoIgnoredFields(r registry.Resolved) []string {
 		)
 	}
 
+	// A declared securityAndAnalysis block is compared whole with what
+	// GitHub reads back, so every block the row does not state would plan
+	// an update on every run.
+	if r.SecretScanning != nil || r.SecretScanningPushProtection != nil {
+		ignore = append(ignore,
+			"securityAndAnalysis.advancedSecurity",
+			"securityAndAnalysis.codeSecurity",
+			"securityAndAnalysis.secretScanningAiDetection",
+			"securityAndAnalysis.secretScanningNonProviderPatterns",
+		)
+
+		if r.SecretScanning == nil {
+			ignore = append(ignore, "securityAndAnalysis.secretScanning")
+		}
+
+		if r.SecretScanningPushProtection == nil {
+			ignore = append(ignore, "securityAndAnalysis.secretScanningPushProtection")
+		}
+	}
+
 	// Dedup: a private AND archived repo hits both branches, and both name
 	// allowForking. Pulumi tolerates the repeat, but it is the tell that two
 	// rules were written without knowing about each other — collapse it here
@@ -754,7 +774,45 @@ func repoArgs(name string, r registry.Resolved) *github.RepositoryArgs {
 		args.HomepageUrl = pulumi.String(r.Homepage)
 	}
 
+	args.SecurityAndAnalysis = securityAndAnalysisArgs(r)
+
 	return args
+}
+
+// securityAndAnalysisArgs declares only what the row states: nil when it
+// states neither setting, so no security_and_analysis property is sent at
+// all, and otherwise one block per stated setting. The other blocks the
+// provider offers (advanced security among them, which GitHub refuses to
+// be sent for a public repository) are never declared.
+func securityAndAnalysisArgs(r registry.Resolved) github.RepositorySecurityAndAnalysisPtrInput {
+	if r.SecretScanning == nil && r.SecretScanningPushProtection == nil {
+		return nil
+	}
+
+	block := &github.RepositorySecurityAndAnalysisArgs{}
+
+	if r.SecretScanning != nil {
+		block.SecretScanning = &github.RepositorySecurityAndAnalysisSecretScanningArgs{
+			Status: pulumi.String(featureStatus(*r.SecretScanning)),
+		}
+	}
+
+	if r.SecretScanningPushProtection != nil {
+		block.SecretScanningPushProtection = &github.RepositorySecurityAndAnalysisSecretScanningPushProtectionArgs{
+			Status: pulumi.String(featureStatus(*r.SecretScanningPushProtection)),
+		}
+	}
+
+	return block
+}
+
+// featureStatus is GitHub's spelling of a security_and_analysis switch.
+func featureStatus(on bool) string {
+	if on {
+		return "enabled"
+	}
+
+	return "disabled"
 }
 
 func deployRepo(

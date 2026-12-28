@@ -18,6 +18,7 @@
 package registry
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -507,6 +508,15 @@ type (
 		// (`immutable-releases plan|apply`) and compared by `drift`.
 		// Refused on an archived repository, which GitHub will not write.
 		ImmutableReleases *bool `yaml:"immutable_releases,omitempty"`
+		// SecretScanning and SecretScanningPushProtection are the
+		// repository's security_and_analysis settings of the same names:
+		// true declares "enabled", false "disabled", and unset (nil) is
+		// NOT MANAGED, so the engine sends nothing and GitHub's value
+		// stays. Row fields, not preset or override fields. Refused on an
+		// archived repository, and push protection true with scanning
+		// false is refused. See docs/registry.md for what GitHub requires.
+		SecretScanning               *bool `yaml:"secret_scanning,omitempty"`
+		SecretScanningPushProtection *bool `yaml:"secret_scanning_push_protection,omitempty"`
 		// Teams are grants ADDED to this repo's access bundles, or upgrades
 		// of one. Removal is expressed by not listing the bundle, which is
 		// the whole point of splitting access from presets: it used to be
@@ -1801,6 +1811,20 @@ func (o *Org) detectTeamCycles(login string) error {
 	return nil
 }
 
+// validateSecretScanning refuses the one contradiction a row can state:
+// push protection scans a push with secret scanning, so it cannot be on
+// with scanning declared off. Unset scanning is not "off": it is GitHub's
+// value, which the registry does not know.
+func validateSecretScanning(repo *Repo) error {
+	if repo.SecretScanningPushProtection != nil && *repo.SecretScanningPushProtection &&
+		repo.SecretScanning != nil && !*repo.SecretScanning {
+		return errors.New("secret_scanning_push_protection: true needs secret scanning, but secret_scanning is false —" +
+			" set secret_scanning: true, or secret_scanning_push_protection: false")
+	}
+
+	return nil
+}
+
 // validateHomepage accepts empty (nothing declared) or an absolute
 // https URL with a host and no surrounding whitespace.
 func validateHomepage(v string) error {
@@ -1846,6 +1870,10 @@ func (c *Config) validateRepos(login string, org *Org) error {
 
 		if err := validateSecurityConfigurationName(org, repo.SecurityConfiguration); err != nil {
 			return fmt.Errorf("org %q repo %q security_configuration: %w", login, name, err)
+		}
+
+		if err := validateSecretScanning(repo); err != nil {
+			return fmt.Errorf("org %q repo %q: %w", login, name, err)
 		}
 
 		if repo.Review != "" && !validReview[repo.Review] {
@@ -1974,6 +2002,12 @@ func (c *Config) validateRepos(login string, org *Org) error {
 			if repo.ImmutableReleases != nil {
 				return fmt.Errorf("org %q repo %q: archived, so immutable_releases does nothing — GitHub does not"+
 					" write the setting of an archived repository. Delete the field, or unarchive", login, name)
+			}
+
+			if repo.SecretScanning != nil || repo.SecretScanningPushProtection != nil {
+				return fmt.Errorf("org %q repo %q: archived, so secret_scanning and secret_scanning_push_protection"+
+					" do nothing — GitHub rejects settings writes on an archived repository."+
+					" Delete the fields, or unarchive", login, name)
 			}
 
 			if len(repo.TagRulesets) > 0 {
