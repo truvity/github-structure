@@ -661,6 +661,19 @@ func repoProblems(p *problemList, b Boundary, f Fragment) {
 			p.add("%s: public visibility outside ceiling", path)
 		}
 
+		for _, s := range []struct {
+			field string
+			value *bool
+		}{
+			{"secret_scanning", row.SecretScanning},
+			{"secret_scanning_push_protection", row.SecretScanningPushProtection},
+		} {
+			if s.value != nil && !*s.value {
+				p.add("%s.%s: false is not allowed in a fragment: only a row of the main registry file may set false;"+
+					" set true or remove the field", path, s.field)
+			}
+		}
+
 		for i, bundle := range row.Access {
 			if !contains(b.Access, bundle) {
 				p.add("%s.access[%d] %q outside ceiling", path, i, bundle)
