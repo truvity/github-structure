@@ -31,6 +31,12 @@ type (
 		// resolved-state dump of an estate that sets none is unchanged.
 		Homepage string `json:",omitempty"`
 
+		// SecretScanning and SecretScanningPushProtection are the row's
+		// values; nil is not written. Omitted from JSON when nil, like
+		// Homepage.
+		SecretScanning               *bool `json:",omitempty"`
+		SecretScanningPushProtection *bool `json:",omitempty"`
+
 		// Archived is the repo row's own flag, never a profile's: a
 		// retirement is a fact about one repository, not a class of
 		// them. When set, every field above is inert — the engine
@@ -138,12 +144,15 @@ func (c *Config) Resolve(repo *Repo) Resolved {
 		DefaultBranch:       derefString(merged.DefaultBranch),
 		Description:         repo.Description,
 		Homepage:            repo.Homepage,
-		Archived:            repo.Archived,
-		Teams:               c.effectiveTeams(repo),
-		Review:              reviewOf(repo, preset),
-		ReviewDismissStale:  reviewDismissStaleOf(repo, preset),
-		ReviewBypassTeams:   reviewBypassTeamsOf(repo, preset),
-		ReviewBypassApps:    reviewBypassAppsOf(repo, preset),
+
+		SecretScanning:               repo.SecretScanning,
+		SecretScanningPushProtection: repo.SecretScanningPushProtection,
+		Archived:                     repo.Archived,
+		Teams:                        c.effectiveTeams(repo),
+		Review:                       reviewOf(repo, preset),
+		ReviewDismissStale:           reviewDismissStaleOf(repo, preset),
+		ReviewBypassTeams:            reviewBypassTeamsOf(repo, preset),
+		ReviewBypassApps:             reviewBypassAppsOf(repo, preset),
 	}
 
 	if merged.Actions != nil {

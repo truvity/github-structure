@@ -104,6 +104,9 @@ orgs:
                                   # managed (never read or written). Not an
                                   # engine input: `immutable-releases
                                   # plan|apply` and `drift` (see below)
+        secret_scanning: true     # optional; true|false. Unset = not
+        secret_scanning_push_protection: true
+                                  # managed, nothing sent (see below)
         archived: true            # read-only rows: repo + nothing else
         checks_waived: >-         # free text, MUST carry its exit
           New repo, no CI yet. Exit: delete when ci.yaml reports
@@ -382,6 +385,57 @@ are.
 - It needs administration rights on the repositories. The engine's App is
   not asked for them: the reconciler runs on the operator's own `gh`
   credentials, like the entitlement reconciler.
+
+**Secret scanning** is two row fields, `secret_scanning: true | false` and
+`secret_scanning_push_protection: true | false`: the repository's
+`security_and_analysis` settings of the same names (`enabled` /
+`disabled`), written by the engine on the repository resource.
+
+- **Unset means not managed.** A row with neither field declares no
+  `securityAndAnalysis` property, and GitHub's values stay. A row with one
+  field declares that block only. Removing a field stops managing the
+  setting and does not change it.
+- They are row fields only, not preset or override fields. Both are refused
+  on an archived repository, and `secret_scanning_push_protection: true`
+  with `secret_scanning: false` is refused. (GitHub's documentation does not
+  state that dependency in those words; the library refuses the
+  contradiction.)
+- `drift` does not compare them. The organization's
+  `..._for_new_repositories` settings are separate and unchanged.
+- Changing them needs admin rights on the repository, or the organization's
+  owner or security manager role
+  ([REST: update a repository](https://docs.github.com/en/rest/repos/repos#update-a-repository)).
+- **Public repositories** have secret scanning for free. **Private and
+  internal** repositories need GitHub Secret Protection, sold to GitHub Team
+  and Enterprise Cloud organizations, for both secret scanning and push
+  protection
+  ([about secret scanning](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning),
+  [about push protection](https://docs.github.com/en/code-security/concepts/secret-security/about-push-protection)).
+  The library does not check the licence. **Not verified:** what the API
+  answers when `enabled` is written without it, and whether a repository
+  being created is left behind by that failure. Declare these fields on a
+  private repository only where the product is enabled.
+- Do not state them for a repository attached to an **enforced** code
+  security configuration that covers them: GitHub refuses per-repository
+  writes to such settings (see the README).
+- **On a repository that already exists,** declare what is live. A row that
+  states values GitHub already holds, one field or both, plans nothing
+  (checked with a preview against the real provider and a stand-in for
+  GitHub, on a repository already in state; adoption by import was not
+  checked).
+- Once a row states a field, the engine ignores changes to every other
+  `securityAndAnalysis` block of that repository. Without that, a block
+  GitHub reads back and the row does not state plans an update on every
+  run.
+
+**Moving from a transformation.** If a Pulumi transformation sets
+`SecurityAndAnalysis` today, add the two fields to the row with the same
+values and remove the transformation in the same change. When the
+transformation set exactly these two blocks, the preview shows no change
+(checked as above). The row cannot express the provider's other blocks
+(advanced security, code security, AI detection, non-provider patterns). A
+transformation that sets those must keep doing so **without** the row
+fields: with a row field set, the engine ignores changes to them.
 
 **Workflow-only tags** are a row's `workflow_only_tags:` — relative tag
 names (`deploy/pulumi/v*`, rendered as `refs/tags/deploy/pulumi/v*`) that

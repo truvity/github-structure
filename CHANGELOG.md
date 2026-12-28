@@ -4,6 +4,12 @@ Notable changes to this library. The release itself is the git tag (Go
 module versioning); this file is the prose a consumer needs before
 taking a new one.
 
+## v0.41.0
+
+### Added
+
+- **A row takes `secret_scanning` and `secret_scanning_push_protection`** (`true` or `false`), the repository's `security_and_analysis` settings, so turning them on for one repository no longer needs a Pulumi transformation. Unset is not managed: nothing is sent. Push protection `true` with scanning `false`, and either field on an archived repository, are refused at load. Private and internal repositories need GitHub Secret Protection; see [docs/registry.md](docs/registry.md). `registry.Resolved` gains two fields, omitted from JSON when unset. **Adoption:** nothing to change. To replace a transformation that sets these two blocks, put the same values on the row and remove it in the same change.
+
 ## v0.40.1
 
 - Dependency updates.
