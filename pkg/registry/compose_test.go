@@ -316,6 +316,16 @@ func refusals() []refusal {
 			}}
 		}, []string{"repos.gadget.branch_rulesets[0].bypass_apps[0]", "outside ceiling"}},
 		{
+			"secret scanning turned off",
+			func(f *Fragment) { f.Repos["gadget"].SecretScanning = new(bool) },
+			[]string{"repos.gadget.secret_scanning: false is not allowed in a fragment", "main registry file"},
+		},
+		{
+			"push protection turned off",
+			func(f *Fragment) { f.Repos["gadget"].SecretScanningPushProtection = new(bool) },
+			[]string{"repos.gadget.secret_scanning_push_protection: false is not allowed in a fragment", "main registry file"},
+		},
+		{
 			"preset outside the ceiling",
 			func(f *Fragment) { f.Repos["gadget"].Preset = "restricted" },
 			[]string{"repos.gadget.preset", `"restricted"`, "outside ceiling"},
@@ -342,6 +352,32 @@ func refusals() []refusal {
 		{"waiver for a repository the fragment does not own", func(f *Fragment) { f.Waivers["no CI yet"] = []string{"infra"} }, []string{"checks_waived", `"infra"`}},
 		{"no owner", func(f *Fragment) { f.Owner = "" }, []string{"owner"}},
 	}
+}
+
+// A fragment row may turn secret scanning on; turning it off is the main
+// file's to say.
+func TestSecretScanningByFile(t *testing.T) {
+	on := true
+	f := goodFragment()
+	f.Repos["gadget"].SecretScanning = &on
+	f.Repos["gadget"].SecretScanningPushProtection = &on
+
+	cfg, err := Compose(providerFS(false), f)
+	require.NoError(t, err)
+	assert.Equal(t, &on, cfg.Orgs["acme"].Repos["gadget"].SecretScanning)
+	assert.Equal(t, &on, cfg.Orgs["acme"].Repos["gadget"].SecretScanningPushProtection)
+
+	const row = "      infra:\n        preset: private\n"
+
+	main := strings.Replace(providerYAML(false), row,
+		row+"        secret_scanning: false\n        secret_scanning_push_protection: false\n", 1)
+
+	cfg, err = Compose(fstest.MapFS{"github.yaml": {Data: []byte(main)}}, goodFragment())
+	require.NoError(t, err)
+
+	off := false
+	assert.Equal(t, &off, cfg.Orgs["acme"].Repos["infra"].SecretScanning)
+	assert.Equal(t, &off, cfg.Orgs["acme"].Repos["infra"].SecretScanningPushProtection)
 }
 
 func TestComposeRefusesEachViolation(t *testing.T) {

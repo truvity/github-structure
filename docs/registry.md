@@ -389,8 +389,13 @@ are.
 **Secret scanning** is two row fields, `secret_scanning: true | false` and
 `secret_scanning_push_protection: true | false`: the repository's
 `security_and_analysis` settings of the same names (`enabled` /
-`disabled`), written by the engine on the repository resource.
+`disabled`), written by the engine on the repository resource. **Once a row
+states one of them, the engine ignores changes to the repository's other
+`securityAndAnalysis` blocks:** without that, a block GitHub reads back and
+the row does not state plans an update on every run.
 
+- A row from a fragment may set `true` only; `false` belongs in the main
+  registry file.
 - **Unset means not managed.** A row with neither field declares no
   `securityAndAnalysis` property, and GitHub's values stay. A row with one
   field declares that block only. Removing a field stops managing the
@@ -423,10 +428,6 @@ are.
   (checked with a preview against the real provider and a stand-in for
   GitHub, on a repository already in state; adoption by import was not
   checked).
-- Once a row states a field, the engine ignores changes to every other
-  `securityAndAnalysis` block of that repository. Without that, a block
-  GitHub reads back and the row does not state plans an update on every
-  run.
 
 **Moving from a transformation.** If a Pulumi transformation sets
 `SecurityAndAnalysis` today, add the two fields to the row with the same
@@ -435,7 +436,7 @@ transformation set exactly these two blocks, the preview shows no change
 (checked as above). The row cannot express the provider's other blocks
 (advanced security, code security, AI detection, non-provider patterns). A
 transformation that sets those must keep doing so **without** the row
-fields: with a row field set, the engine ignores changes to them.
+fields, because of the rule above.
 
 **Workflow-only tags** are a row's `workflow_only_tags:` — relative tag
 names (`deploy/pulumi/v*`, rendered as `refs/tags/deploy/pulumi/v*`) that
@@ -1063,7 +1064,8 @@ provider has not set them. It may not carry `engine_credentials`,
 `owners`, `runner_groups`, `security_configurations`,
 `default_security_configuration` or `company`; each is refused by name. A
 fragment file is the same strict YAML with an `org:` key
-(`registry.ParseFragment(owner, data)`).
+(`registry.ParseFragment(owner, data)`). Its repository rows may set
+`secret_scanning` and `secret_scanning_push_protection` to `true` only.
 
 **What is refused.** A repository, team, variable or named tag ruleset
 the provider declares or reserves, compared without regard to case as
