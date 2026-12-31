@@ -21,4 +21,4 @@ jobs:
     permissions:
       contents: write
       packages: write
-    uses: truvity/ci-workflows/.github/workflows/release-public.yaml@548b059471cd0c6d34bd7387782a7d4de7e7411d # v7.6.0
+    uses: truvity/ci-workflows/.github/workflows/release-public.yaml@d27e502ad21cd065a0b9420ac4a9e2d9461b40f8 # v7.7.0
